@@ -77,3 +77,13 @@ CAMLprim value caml_test_posix_unlink_rename(value v_fd)
   }
   return Val_bool((flags & FILE_SUPPORTS_POSIX_UNLINK_RENAME) != 0);
 }
+
+CAMLprim value caml_eio_test_handle_count(value unit)
+{
+  DWORD count;
+  if (!GetProcessHandleCount(GetCurrentProcess(), &count)) {
+    caml_win32_maperr(GetLastError());
+    uerror("GetProcessHandleCount", Nothing);
+  }
+  return Val_long(count);
+}
