@@ -171,14 +171,8 @@ let run ~extra_effects main x =
         Lf_queue.push_head t.run_q (Thread (k, ()));
         fork ~new_fiber f
       )
-    | Eio_unix.Private.Await_readable fd when Readiness.Pipe.is_pipe fd ->
-      Some (run_in_fiber fiber (fun () -> Readiness.Pipe.await ~sleep fd))
-    | Eio_unix.Private.Await_readable fd -> Some (fun k ->
-        await `R t { Suspended.k; fiber } fd
-      )
-    | Eio_unix.Private.Await_writable fd -> Some (fun k ->
-        await `W t { Suspended.k; fiber } fd
-      )
+    | Eio_unix.Private.Await_readable fd -> Some (await_fd fiber `R fd)
+    | Eio_unix.Private.Await_writable fd -> Some (await_fd fiber `W fd)
     | Eio_unix.Private.Thread_pool.Run_in_systhread fn -> Some (fun k ->
         let k = { Suspended.k; fiber } in
         let resume x = enqueue t (Thread (k, (x, t.thread_pool))) in
@@ -194,6 +188,11 @@ let run ~extra_effects main x =
         retc = continue k;
         exnc = (fun ex -> discontinue_with_backtrace k ex (Printexc.get_raw_backtrace ()));
       }
+  and await_fd fiber direction fd (k : (unit, exit) continuation) : exit =
+    if Readiness.Pipe.is_pipe fd then
+      run_in_fiber fiber (fun () -> Readiness.Pipe.await ~sleep direction fd) k
+    else
+      await direction t { Suspended.k; fiber } fd
   in
   let `Exit_scheduler =
     let new_fiber = Fiber_context.make_root () in

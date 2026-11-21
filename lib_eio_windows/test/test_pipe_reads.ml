@@ -52,6 +52,7 @@ let read_stdin ~socket () =
           ~fds:[0, fd, `Blocking] ["cmd.exe"; "/c"; "exit"; "0"] in
       Eio.Process.await_exn child);
   let buf = Cstruct.create 2 in
+  if socket then Eio_unix.await_writable Unix.stdin;
   List.iter (fun expected ->
       if socket then Eio_unix.await_readable Unix.stdin;
       Eio.Flow.read_exact env#stdin buf;
