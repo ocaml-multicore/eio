@@ -46,11 +46,6 @@ CAMLprim value caml_eio_windows_getrandom(value v_ba, value v_off, value v_len)
   CAMLreturn(Val_long(len));
 }
 
-CAMLprim value caml_eio_windows_readv(value v_fd, value v_bufs)
-{
-  uerror("readv is not supported on windows yet", Nothing);
-}
-
 // File-system operations
 
 static UNICODE_STRING nt_path(value path, const char *op)
