@@ -136,10 +136,16 @@ let await_timeout t (k : unit Suspended.t) time =
 type _ Effect.t += Sleep_until : Mtime.t -> unit Effect.t
 let sleep_until time = Effect.perform (Sleep_until time)
 
+type extra_effects = {
+  mono_clock : Eio.Time.Mono.ty Eio.Std.r;
+  setup : 'a. 'a Effect.t -> (unit -> 'a) option;
+}
+
 let run ~extra_effects main x =
   with_sched @@ fun t ->
+  let open Effect.Deep in
+  let clock = Some (fun k -> continue k extra_effects.mono_clock) in
   let rec fork ~new_fiber:fiber fn =
-    let open Effect.Deep in
     Trace.fiber (Fiber_context.tid fiber);
     match_with fn ()
       { retc = (fun () -> Fiber_context.destroy fiber; next t);
@@ -147,34 +153,43 @@ let run ~extra_effects main x =
             Fiber_context.destroy fiber;
             Printexc.raise_with_backtrace ex (Printexc.get_raw_backtrace ())
           );
-        effc = fun (type a) (e : a Effect.t) : ((a, exit) continuation -> exit) option ->
-          match e with
-          | Completion.Get -> Some (fun k -> continue k t.completion)
-          | Sleep_until time -> Some (fun k -> await_timeout t { Suspended.k; fiber } time)
-          | Eio.Private.Effects.Get_context -> Some (fun k -> continue k fiber)
-          | Eio.Private.Effects.Suspend f -> Some (fun k ->
-              let k = { Suspended.k; fiber } in
-              f fiber (enqueue_result t k);
-              next t
-            )
-          | Eio.Private.Effects.Fork (new_fiber, f) -> Some (fun k ->
-              let k = { Suspended.k; fiber } in
-              Lf_queue.push_head t.run_q (Thread (k, ()));
-              fork ~new_fiber f
-            )
-          | Eio_unix.Private.Await_readable fd -> Some (fun k ->
-              await `R t { Suspended.k; fiber } fd
-            )
-          | Eio_unix.Private.Await_writable fd -> Some (fun k ->
-              await `W t { Suspended.k; fiber } fd
-            )
-          | Eio_unix.Private.Thread_pool.Run_in_systhread fn -> Some (fun k ->
-              let k = { Suspended.k; fiber } in
-              let resume x = enqueue t (Thread (k, (x, t.thread_pool))) in
-              Eio_unix.Private.Thread_pool.submit t.thread_pool ~ctx:fiber ~enqueue:resume fn;
-              next t
-            )
-          | e -> extra_effects.Effect.Deep.effc e
+        effc = (fun e -> handle fiber e);
+      }
+  and handle : type a. Fiber_context.t -> a Effect.t -> ((a, exit) continuation -> exit) option =
+    fun fiber -> function
+    | Completion.Get -> Some (fun k -> continue k t.completion)
+    | Sleep_until time -> Some (fun k -> await_timeout t { Suspended.k; fiber } time)
+    | Eio.Private.Effects.Get_context -> Some (fun k -> continue k fiber)
+    | Eio.Private.Effects.Suspend f -> Some (fun k ->
+        let k = { Suspended.k; fiber } in
+        f fiber (enqueue_result t k);
+        next t
+      )
+    | Eio.Private.Effects.Fork (new_fiber, f) -> Some (fun k ->
+        let k = { Suspended.k; fiber } in
+        Lf_queue.push_head t.run_q (Thread (k, ()));
+        fork ~new_fiber f
+      )
+    | Eio_unix.Private.Await_readable fd -> Some (fun k ->
+        await `R t { Suspended.k; fiber } fd
+      )
+    | Eio_unix.Private.Await_writable fd -> Some (fun k ->
+        await `W t { Suspended.k; fiber } fd
+      )
+    | Eio_unix.Private.Thread_pool.Run_in_systhread fn -> Some (fun k ->
+        let k = { Suspended.k; fiber } in
+        let resume x = enqueue t (Thread (k, (x, t.thread_pool))) in
+        Eio_unix.Private.Thread_pool.submit t.thread_pool ~ctx:fiber ~enqueue:resume fn;
+        next t
+      )
+    | Eio_unix.Private.Get_monotonic_clock -> clock
+    | e -> Option.map (fun setup -> run_in_fiber fiber setup) (extra_effects.setup e)
+  and run_in_fiber : type a. Fiber_context.t -> (unit -> a) -> (a, exit) continuation -> exit =
+    fun fiber fn k ->
+      match_with fn () {
+        effc = (fun e -> handle fiber e);
+        retc = continue k;
+        exnc = (fun ex -> discontinue_with_backtrace k ex (Printexc.get_raw_backtrace ()));
       }
   in
   let `Exit_scheduler =
