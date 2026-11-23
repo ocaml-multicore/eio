@@ -662,8 +662,10 @@ CAMLprim value caml_eio_windows_seek(value v_fd, value v_offset, value v_whence)
 CAMLprim value caml_eio_windows_reopen(value v_fd, value v_write)
 {
   CAMLparam2(v_fd, v_write);
+  CAMLlocal1(result);
   IO_STATUS_BLOCK io;
   struct { ACCESS_MASK AccessFlags; } access;
+  struct { ULONG Mode; } mode;
   HANDLE original = Handle_val(v_fd);
   NTSTATUS status = NtQueryInformationFile(original, &io, &access, sizeof(access), FileAccessInformation);
   if (!NT_SUCCESS(status)) {
@@ -671,18 +673,29 @@ CAMLprim value caml_eio_windows_reopen(value v_fd, value v_write)
     uerror("FileAccessInformation", Nothing);
   }
   /* Reopening must not grant authority absent from the original handle. */
-  DWORD rights = access.AccessFlags & (Bool_val(v_write) ? FILE_WRITE_DATA | FILE_APPEND_DATA : FILE_READ_DATA);
-  if (!rights)
+  DWORD rights = Bool_val(v_write) ? FILE_APPEND_DATA : FILE_READ_DATA;
+  if (Bool_val(v_write) && (access.AccessFlags & FILE_WRITE_DATA)) rights = FILE_WRITE_DATA;
+  if (!(access.AccessFlags & rights))
     caml_unix_error(EBADF, "ReOpenFile", Nothing);
+  status = NtQueryInformationFile(original, &io, &mode, sizeof(mode), FileModeInformation);
+  if (!NT_SUCCESS(status)) {
+    caml_win32_maperr(RtlNtStatusToDosError(status));
+    uerror("FileModeInformation", Nothing);
+  }
+  DWORD flags = FILE_FLAG_OVERLAPPED | FILE_FLAG_OPEN_REPARSE_POINT;
+  if (mode.Mode & FILE_WRITE_THROUGH) flags |= FILE_FLAG_WRITE_THROUGH;
+  if (mode.Mode & FILE_NO_INTERMEDIATE_BUFFERING) flags |= FILE_FLAG_NO_BUFFERING;
+  if (mode.Mode & FILE_SEQUENTIAL_ONLY) flags |= FILE_FLAG_SEQUENTIAL_SCAN;
+  result = caml_win32_alloc_handle(INVALID_HANDLE_VALUE);
   caml_enter_blocking_section();
   HANDLE h = ReOpenFile(original, rights,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      FILE_FLAG_OVERLAPPED | FILE_FLAG_OPEN_REPARSE_POINT);
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, flags);
   DWORD err = GetLastError();
   caml_leave_blocking_section();
   if (h == INVALID_HANDLE_VALUE) {
     caml_win32_maperr(err);
     uerror("ReOpenFile", Nothing);
   }
-  CAMLreturn(caml_win32_alloc_handle(h));
+  Handle_val(result) = h;
+  CAMLreturn(result);
 }
