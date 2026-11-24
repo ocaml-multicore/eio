@@ -128,9 +128,9 @@ module Impl = struct
 
   let pipe () ~sw =
     Switch.check sw;
-    let r, w = Unix.pipe ~cloexec:true () in
-    let wrap fd = Flow.of_fd ~kind:File_io.Pollable (Fd.of_unix ~sw ~blocking:true ~close_unix:true fd) in
-    wrap r, wrap w
+    let pair = Unix.pipe ~cloexec:true () in
+    let r, w = File_io.import_pair (Fd.of_unix ~sw ~blocking:true ~close_unix:true) pair in
+    Flow.of_fd ~kind:File_io.Pollable r, Flow.of_fd ~kind:File_io.Pollable w
 
   let copy_stdin source sink =
     let buf = Cstruct.create 4096 in

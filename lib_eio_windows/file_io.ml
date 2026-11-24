@@ -11,6 +11,12 @@ type kind = Pollable | Socket | Pipe | File | Append_file | Synchronous
 external kind_raw : Unix.file_descr -> bool -> kind = "caml_eio_windows_fd_kind"
 external pipe_kind : Unix.file_descr -> kind = "caml_eio_windows_pipe_kind"
 
+(* [import] takes ownership of its argument, including on failure. *)
+let import_pair import (a, b) =
+  let a = try import a with ex -> Unix.close b; raise ex in
+  let b = try import b with ex -> Eio_unix.Fd.close a; raise ex in
+  a, b
+
 module Serial = struct
   let lock = Mutex.create ()
   let cursors = ref []
