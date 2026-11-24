@@ -4,3 +4,14 @@
   (build_if (= %{os_type} "Win32"))
   (foreign_stubs (language c) (names reparse_stubs))
   (libraries alcotest kcas eio.mock eio_windows iocp))
+
+(rule
+ (alias runtest)
+ (package eio_windows)
+ (enabled_if (= %{os_type} "Win32"))
+ (target load-windows-stubs.bc)
+ (deps ../dlleio_windows_stubs.dll)
+ (action
+  (progn
+   (run %{ocamlc} -I +unix -I .. unix.cma -dllib -leio_windows_stubs -o %{target})
+   (run %{bin:ocamlrun} -I .. %{target}))))
