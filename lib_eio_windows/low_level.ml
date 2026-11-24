@@ -389,7 +389,4 @@ let ftruncate fd len =
 
 let pipe ~sw =
   Switch.check sw;
-  let unix_r, unix_w = Iocp.pipe () in
-  let r = Fd.of_unix ~sw ~blocking:false ~close_unix:true unix_r in
-  let w = Fd.of_unix ~sw ~blocking:false ~close_unix:true unix_w in
-  r, w
+  File_io.import_pair (Fd.of_unix ~sw ~blocking:false ~close_unix:true) (Iocp.pipe ())
