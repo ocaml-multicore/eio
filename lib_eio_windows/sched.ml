@@ -144,6 +144,7 @@ type extra_effects = {
 let run ~extra_effects main x =
   with_sched @@ fun t ->
   let open Effect.Deep in
+  let sleep = Eio.Time.Mono.sleep extra_effects.mono_clock in
   let clock = Some (fun k -> continue k extra_effects.mono_clock) in
   let rec fork ~new_fiber:fiber fn =
     Trace.fiber (Fiber_context.tid fiber);
@@ -170,6 +171,8 @@ let run ~extra_effects main x =
         Lf_queue.push_head t.run_q (Thread (k, ()));
         fork ~new_fiber f
       )
+    | Eio_unix.Private.Await_readable fd when Readiness.Pipe.is_pipe fd ->
+      Some (run_in_fiber fiber (fun () -> Readiness.Pipe.await ~sleep fd))
     | Eio_unix.Private.Await_readable fd -> Some (fun k ->
         await `R t { Suspended.k; fiber } fd
       )
