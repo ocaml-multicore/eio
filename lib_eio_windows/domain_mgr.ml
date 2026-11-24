@@ -18,15 +18,18 @@ open Eio.Std
 
 module Fd = Eio_unix.Fd
 
+let import_socket ~sw ~close_unix raw =
+  let fd = Fd.of_unix ~sw ~blocking:false ~close_unix raw in
+  match Fd.use_exn "import_socket" fd Unix.set_nonblock with
+  | () -> fd
+  | exception ex -> Fd.close fd; raise ex
+
 let socketpair ~sw ~domain ~protocol ty wrap () =
+  Switch.check sw;
   let a, b = Unix.socketpair ~cloexec:true domain ty protocol in
-  let import raw =
-    let fd = Fd.of_unix ~sw ~blocking:false ~close_unix:true raw in
-    Unix.set_nonblock raw;
-    fd
-  in
-  let a = import a in
-  let b = import b in
+  let import = import_socket ~sw ~close_unix:true in
+  let a = try import a with ex -> Unix.close b; raise ex in
+  let b = try import b with ex -> Fd.close a; raise ex in
   wrap a, wrap b
 
 (* Run an event loop in the current domain, using [fn x] as the root fiber. *)
@@ -40,21 +43,16 @@ let run_event_loop fn x =
           (Flow.of_fd ~kind fd :> Eio_unix.File.rw_ty r))
       | Eio_unix.Net.Import_socket_stream (sw, close_unix, raw) -> Some (fun () ->
           let kind = File_io.kind raw in
-          let blocking = match kind with
-            | File_io.Socket -> Unix.set_nonblock raw; false
-            | File_io.Pollable | File_io.Synchronous -> true
-            | File_io.Pipe | File_io.File | File_io.Append_file -> false
+          let fd = match kind with
+            | File_io.Socket -> import_socket ~sw ~close_unix raw
+            | Pollable | Synchronous -> Fd.of_unix ~sw ~blocking:true ~close_unix raw
+            | Pipe | File | Append_file -> Fd.of_unix ~sw ~blocking:false ~close_unix raw
           in
-          let fd = Fd.of_unix ~sw ~blocking ~close_unix raw in
           (Flow.stream ~kind fd :> _ Eio_unix.Net.stream_socket))
       | Eio_unix.Net.Import_socket_listening (sw, close_unix, raw) -> Some (fun () ->
-          let fd = Fd.of_unix ~sw ~blocking:false ~close_unix raw in
-          Unix.set_nonblock raw;
-          Net.listening_socket ~hook:Switch.null_hook fd)
+          Net.listening_socket ~hook:Switch.null_hook (import_socket ~sw ~close_unix raw))
       | Eio_unix.Net.Import_socket_datagram (sw, close_unix, raw) -> Some (fun () ->
-          let fd = Fd.of_unix ~sw ~blocking:false ~close_unix raw in
-          Unix.set_nonblock raw;
-          Net.datagram_socket fd)
+          Net.datagram_socket (import_socket ~sw ~close_unix raw))
       | Eio_unix.Net.Socketpair_stream (sw, domain, protocol) ->
         let wrap fd = (Flow.stream fd :> _ Eio_unix.Net.stream_socket) in
         Some (Err.run (socketpair ~sw ~domain ~protocol Unix.SOCK_STREAM wrap))
