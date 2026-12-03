@@ -145,7 +145,16 @@ let test_unsupported_datagram env () =
   | _ -> Alcotest.fail "created an AF_UNIX datagram socket"
   | exception Eio.Io (_, _) -> ()
 
+let test_import_error _env () =
+  let r, w = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> Unix.close w) @@ fun () ->
+  Switch.run @@ fun sw ->
+  match Eio_unix.Net.import_socket_datagram ~sw ~close_unix:true r with
+  | _ -> Alcotest.fail "imported a pipe as a datagram socket"
+  | exception Unix.Unix_error (ENOTSOCK, _, _) -> Fiber.yield ()
+
 let tests () = [
+  "catch socket import error", `Quick, test_import_error;
   "unsupported datagram socket", `Quick, test_unsupported_datagram;
   "resolver service and error codes", `Quick, test_resolve;
   "tcp-ip4", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V4.loopback, 8081)));

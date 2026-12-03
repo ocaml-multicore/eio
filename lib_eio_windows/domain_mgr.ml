@@ -36,29 +36,36 @@ let socketpair k ~sw ~domain ~ty ~protocol wrap_a wrap_b =
 let run_event_loop fn x =
   Sched.with_sched @@ fun sched ->
   let open Effect.Deep in
+  let import fn =
+    Some (fun k ->
+        match fn () with
+        | fd -> continue k fd
+        | exception ex -> discontinue_with_backtrace k ex (Printexc.get_raw_backtrace ())
+      )
+  in
   let extra_effects : _ effect_handler = {
     effc = fun (type a) (e : a Effect.t) : ((a, Sched.exit) continuation -> Sched.exit) option ->
       match e with
       | Eio_unix.Private.Get_monotonic_clock -> Some (fun k -> continue k Time.mono_clock)
-      | Eio_unix.Private.Import_file fd -> Some (fun k ->
+      | Eio_unix.Private.Import_file fd -> import (fun () ->
           Fd.use_exn "Import_file" fd Unix.set_nonblock;
-          continue k (Flow.of_fd fd :> Eio_unix.File.rw_ty r)
+          (Flow.of_fd fd :> Eio_unix.File.rw_ty r)
         )
-      | Eio_unix.Net.Import_socket_stream (sw, close_unix, unix_fd) -> Some (fun k ->
+      | Eio_unix.Net.Import_socket_stream (sw, close_unix, unix_fd) -> import (fun () ->
           let fd = Fd.of_unix ~sw ~blocking:false ~close_unix unix_fd in
           (* TODO: On Windows, if the FD from Unix.pipe () is passed this will fail *)
           (try Unix.set_nonblock unix_fd with Unix.Unix_error (Unix.ENOTSOCK, _, _) -> ());
-          continue k (Flow.stream fd :> _ Eio_unix.Net.stream_socket)
+          (Flow.stream fd :> _ Eio_unix.Net.stream_socket)
         )
-      | Eio_unix.Net.Import_socket_listening (sw, close_unix, unix_fd) -> Some (fun k ->
+      | Eio_unix.Net.Import_socket_listening (sw, close_unix, unix_fd) -> import (fun () ->
           let fd = Fd.of_unix ~sw ~blocking:false ~close_unix unix_fd in
           Unix.set_nonblock unix_fd;
-          continue k (Net.listening_socket ~hook:Switch.null_hook fd)
+          Net.listening_socket ~hook:Switch.null_hook fd
         )
-      | Eio_unix.Net.Import_socket_datagram (sw, close_unix, unix_fd) -> Some (fun k ->
+      | Eio_unix.Net.Import_socket_datagram (sw, close_unix, unix_fd) -> import (fun () ->
           let fd = Fd.of_unix ~sw ~blocking:false ~close_unix unix_fd in
           Unix.set_nonblock unix_fd;
-          continue k (Net.datagram_socket fd)
+          Net.datagram_socket fd
         )
       | Eio_unix.Net.Socketpair_stream (sw, domain, protocol) -> Some (fun k ->
           let wrap fd = (Flow.stream fd :> _ Eio_unix.Net.stream_socket) in
