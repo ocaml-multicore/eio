@@ -111,6 +111,17 @@ Using a sink that is not backed by a file descriptor:
 - : string = "Hello, world\n"
 ```
 
+Passing the same sink for stdout and stderr preserves the child's write order:
+
+```ocaml
+# run @@ fun mgr _env ->
+  let buf = Buffer.create 16 in
+  let sink = Flow.buffer_sink buf in
+  Process.run mgr ~stdout:sink ~stderr:sink ["sh"; "-c"; "printf A; printf B >&2; printf C"];
+  Buffer.contents buf;;
+- : string = "ABC"
+```
+
 Changing directory (unconfined):
 
 ```ocaml
