@@ -149,7 +149,11 @@ end) = struct
     with_close_list @@ fun to_close ->
     let stdin_fd  = read_of_fd  ~sw stdin  ~default:Fd.stdin  ~to_close in
     let stdout_fd = write_of_fd ~sw stdout ~default:Fd.stdout ~to_close in
-    let stderr_fd = write_of_fd ~sw stderr ~default:Fd.stderr ~to_close in
+    let stderr_fd =
+      match stdout, stderr with
+      | Some out, Some err when (out :> Eio.Flow.sink_ty r) == (err :> Eio.Flow.sink_ty r) -> stdout_fd
+      | _ -> write_of_fd ~sw stderr ~default:Fd.stderr ~to_close
+    in
     let fds = [
       0, stdin_fd, `Blocking;
       1, stdout_fd, `Blocking;
