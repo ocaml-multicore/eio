@@ -100,7 +100,15 @@ let send_msg fd ?dst buf =
 
 let recv_msg fd buf =
   Fd.use_exn "recv_msg" fd @@ fun fd ->
-  do_nonblocking Read (fun fd -> Unix.recvfrom fd buf 0 (Bytes.length buf) []) fd
+  let rec receive () =
+    try do_nonblocking Read (fun fd -> Unix.recvfrom fd buf 0 (Bytes.length buf) []) fd with
+    | Unix.Unix_error ((ECONNRESET | ENETRESET), _, _) as ex ->
+      (* An unconnected UDP socket can report an ICMP error for an earlier send. *)
+      match Unix.getpeername fd with
+      | _ -> raise ex
+      | exception Unix.Unix_error (ENOTCONN, _, _) -> receive ()
+  in
+  receive ()
 
 external eio_getrandom : Cstruct.buffer -> int -> int -> int = "caml_eio_windows_getrandom"
 
