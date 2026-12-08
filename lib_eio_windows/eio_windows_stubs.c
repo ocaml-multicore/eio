@@ -62,6 +62,7 @@ CAMLprim value caml_eio_windows_readv(value v_fd, value v_bufs)
 CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_open_link, value v_pathname, value v_desired_access, value v_create_disposition, value v_create_options)
 {
   CAMLparam2(v_dirfd, v_pathname);
+  CAMLlocal1(result);
   HANDLE h, dir;
   OBJECT_ATTRIBUTES obj_attr;
   IO_STATUS_BLOCK io_status;
@@ -70,6 +71,7 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
   NTSTATUS r;
 
   caml_unix_check_path(v_pathname, "openat");
+  result = caml_win32_alloc_handle(INVALID_HANDLE_VALUE);
   pathname = caml_stat_strdup_to_utf16(String_val(v_pathname));
   RtlInitUnicodeString(&relative, pathname);
 
@@ -111,7 +113,8 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
     uerror("openat", v_pathname);
   }
 
-  CAMLreturn(caml_win32_alloc_handle(h));
+  Handle_val(result) = h;
+  CAMLreturn(result);
 }
 
 value caml_eio_windows_openat_bytes(value* values, int argc) {
