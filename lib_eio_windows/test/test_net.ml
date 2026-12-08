@@ -59,6 +59,29 @@ let test_udp env addr () =
   Eio.Switch.run @@ fun sw ->
   run_dgram addr ~net:env#net sw "UDP on Windows"
 
+let test_udp_reset ~connected env () =
+  Switch.run @@ fun sw ->
+  let socket sw = Eio.Net.datagram_socket ~sw env#net (`Udp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let use s = Eio_unix.Fd.use_exn "udp-reset" (Eio_unix.Net.fd s) in
+  let addr s = Eio_unix.Net.sockaddr_of_unix_datagram (use s Unix.getsockname) in
+  let client = socket sw and sender = socket sw in
+  let closed = Switch.run (fun sw -> addr (socket sw)) in
+  let packet = [Cstruct.of_string "x"] and buf = Cstruct.create 1 in
+  Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
+  if connected then (
+    use client (fun fd -> Unix.connect fd (Eio_unix.Net.sockaddr_to_unix closed));
+    Eio.Net.send client packet;
+    match Eio.Net.recv client buf with
+    | _ -> Alcotest.fail "expected a reset from the connected peer"
+    | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+  ) else (
+    Eio.Net.send client ~dst:closed packet;
+    Eio.Net.send sender ~dst:(addr client) packet;
+    let src, n = Eio.Net.recv client buf in
+    Alcotest.(check bool) "sender" true (src = addr sender);
+    Alcotest.(check string) "payload" "x" (Cstruct.to_string (Cstruct.sub buf 0 n))
+  )
+
 let test_fd env addr () =
   Eio.Switch.run @@ fun sw ->
   let addr = `Tcp (addr, 8081) in
@@ -161,6 +184,8 @@ let tests () = [
   "tcp-ip6", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V6.loopback, 8081)));
   "unix", `Quick, (fun env -> test_client_server env (`Unix "eio-test.sock"));
   "abstract Unix addresses", `Quick, test_abstract_socket;
+  "unconnected UDP reset", `Quick, test_udp_reset ~connected:false;
+  "connected UDP reset", `Quick, test_udp_reset ~connected:true;
   "udp-ip4", `Quick, (fun env -> test_udp env Eio.Net.Ipaddr.V4.loopback);
   "udp-ip6", `Quick, (fun env -> test_udp env Eio.Net.Ipaddr.V6.loopback);
   "fds", `Quick, (fun env -> test_fd env Eio.Net.Ipaddr.V4.loopback);
