@@ -16,6 +16,18 @@ type Eio.Exn.Backend.t += Unix_error = Err.Unix_error
 let sleep d =
   Eio.Time.Mono.sleep (Effect.perform Private.Get_monotonic_clock) d
 
+let get_tmpdir sw =
+  try
+    (Effect.perform Private.Tmpdir) sw
+  with
+    Not_found ->
+    failwith "The temporary directory environment variable is unset"
+
+let with_tmpdir ?perm ?prefix ?suffix ?keep f =
+  Switch.run @@ fun sw ->
+  let tmp = get_tmpdir sw in
+  f (Eio.Path.open_tmpdir ~sw ?perm ?prefix ?suffix ?keep tmp)
+
 let run_in_systhread = Thread_pool.run_in_systhread
 
 let set_signal = Private.Signal_fd.set_signal
