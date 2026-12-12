@@ -2092,6 +2092,7 @@ Exception: Invalid_argument "tmpdir prefix is invalid: ../".
 
 Something sensible happens if `TMPDIR` or `TEMP` are not defined.
 
+<!-- $MDX version>=5.5 -->
 ```ocaml
 # run @@ fun _ ->
   Unix.unsetenv "TEMP";
