@@ -124,11 +124,12 @@ let getrandom { Cstruct.buffer; off; len } =
 
 external eio_reparse_point : Unix.file_descr -> (string * bool * int) option = "caml_eio_windows_reparse_point"
 
-let reparse_target fd =
-  Fd.use_exn "read_link" fd @@ fun fd ->
+let reparse_target_raw fd =
   Option.map (fun (target, relative, _) ->
       if relative then Eio_utils.Nt_path.Relative target else Absolute target
     ) (eio_reparse_point fd)
+
+let reparse_target fd = Fd.use_exn "read_link" fd reparse_target_raw
 
 let fstat fd =
   Fd.use_exn "fstat" fd @@ fun fd ->
@@ -246,12 +247,6 @@ module Flags = struct
   end
 end
 
-let rec with_dirfd op dirfd fn =
-  match dirfd with
-  | None -> fn None
-  | Some dirfd -> Fd.use_exn op dirfd (fun fd -> fn (Some fd))
-  | exception Unix.Unix_error(Unix.EINTR, _, "") -> with_dirfd op dirfd fn
-
 let nt_path dirfd path =
   match dirfd with
   | Some _ -> path
@@ -265,31 +260,95 @@ let nt_path dirfd path =
 
 type follow = Follow | Nofollow | Open_link
 
-external eio_openat :
+external openat_raw :
   Unix.file_descr option -> beneath:bool -> open_link:bool -> string ->
   Flags.Open.t -> Flags.Disposition.t -> Flags.Create.t -> Unix.file_descr
   = "caml_eio_windows_openat_bytes" "caml_eio_windows_openat"
 
-let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
-  with_dirfd "openat" dirfd @@ fun dirfd ->
-  Switch.check sw;
-  let path = nt_path dirfd path in
+let eio_openat dirfd ~beneath ~follow path flags dis create =
   let flags = Flags.Open.(flags + synchronise) in
   (* FILE_CREATE must test the leaf itself, even if it is a dangling link. *)
   let open_link = follow = Open_link || dis = Flags.Disposition.create in
-  in_worker_thread ~label:"openat" (fun () ->
-      match Eio_utils.Nt_path.split path with
-      | Some (parent, leaf) when follow = Nofollow && not beneath ->
-        (* Refuse a leaf link before any side effect, including truncation. *)
-        let parent =
-          eio_openat dirfd ~beneath:false ~open_link:false parent
-            Flags.Open.synchronise Flags.Disposition.open_ Flags.Create.directory
-        in
-        Fun.protect ~finally:(fun () -> Unix.close parent) @@ fun () ->
-        eio_openat (Some parent) ~beneath:true ~open_link leaf flags dis create
-      | _ -> eio_openat dirfd ~beneath ~open_link path flags dis create
-    )
+  openat_raw dirfd ~beneath ~open_link path flags dis create
+
+let open_on_worker ~sw dirfd path fn =
+  Fd.use_exn_opt "openat" dirfd @@ fun dirfd ->
+  Switch.check sw;
+  (* Capture cwd before yielding and keep borrowed handles live until completion. *)
+  let path = nt_path dirfd path in
+  in_worker_thread ~label:"openat" (fun () -> fn dirfd path)
   |> Fd.of_unix ~sw ~blocking:true ~close_unix:true
+
+(* Closing a temporary lookup handle must not discard a newly opened file. *)
+let with_lookup_fd fd fn =
+  let finally () = try Unix.close fd with Unix.Unix_error _ -> () in
+  Fun.protect ~finally (fun () -> fn fd)
+
+let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
+  open_on_worker ~sw dirfd path @@ fun dirfd path ->
+  let split = if follow = Nofollow && not beneath then Eio_utils.Nt_path.split path else None in
+  match split with
+  | Some (parent, leaf) ->
+    (* Refuse a leaf link before any side effect, including truncation. *)
+    let parent = eio_openat dirfd ~beneath:false ~follow:Follow parent
+        Flags.Open.synchronise Flags.Disposition.open_ Flags.Create.directory in
+    with_lookup_fd parent @@ fun parent ->
+    eio_openat (Some parent) ~beneath:true ~follow leaf flags dis create
+  | None -> eio_openat dirfd ~beneath ~follow path flags dis create
+
+let max_follows = 40  (* As Linux *)
+
+let resolve ~root ~follow path flags disp create root_fd =
+  let module Nt_path = Eio_utils.Nt_path in
+  let open_at = eio_openat (Some root_fd) ~beneath:true in
+  let root_path = lazy (eio_realpath_fd root_fd) in
+  let link_target path =
+    let fd = open_at ~follow:Open_link path Flags.Open.synchronise Flags.Disposition.open_ Flags.Create.empty in
+    with_lookup_fd fd reparse_target_raw
+  in
+  (* Walk up to the first prefix that opens without traversing a link. *)
+  let find_link path =
+    let rec go p rest =
+      match link_target p with
+      | Some target -> Some (p, target, rest)
+      | None -> None
+      | exception Unix.Unix_error _ -> up p rest
+    and up p rest =
+      match Nt_path.split p with
+      | Some (parent, leaf) -> go parent (if rest = "" then leaf else Nt_path.join leaf rest)
+      | None -> None
+    in
+    if follow = Open_link then up path "" else go path ""
+  in
+  let rec go follows path =
+    match open_at ~follow path flags disp create with
+    | fd -> fd
+    | exception (Unix.Unix_error _ as ex) ->
+      (* A file/directory mismatch can mask ELOOP at the leaf. *)
+      match find_link path with
+      | Some (link, _, _) when link = path && disp = Flags.Disposition.create ->
+        raise (Unix.Unix_error (EEXIST, "openat", path))
+      | Some (link, _, _) when link = path && follow = Nofollow ->
+        raise (Unix.Unix_error (ELOOP, "openat", path))
+      | Some (link, target, rest) when follows > 0 ->
+        let target = Err.check_link ~root link (
+            Nt_path.resolve_link ~root:(Lazy.force root_path) ~parent:(Nt_path.dirname link) target
+          ) in
+        go (follows - 1) (if rest = "" then target else Nt_path.join target rest)
+      | _ -> raise ex
+  in
+  go max_follows path
+
+let open_beneath ?dirfd ~root ~sw ~follow path flags disp create =
+  let path = Err.check_relative ~root path in
+  let resolve = resolve ~root ~follow path flags disp create in
+  open_on_worker ~sw dirfd root @@ fun dirfd root ->
+  match dirfd with
+  | Some fd -> resolve fd
+  | None ->
+    let fd = eio_openat None ~beneath:true ~follow:Follow root
+        Flags.Open.generic_read Flags.Disposition.open_ Flags.Create.directory in
+    with_lookup_fd fd resolve
 
 let read_link ?dirfd path =
   Switch.run @@ fun sw ->
@@ -307,7 +366,7 @@ let mkdir ?dirfd ?(follow=Follow) ~mode:_ path =
 external eio_unlinkat : Unix.file_descr option -> string -> bool -> unit = "caml_eio_windows_unlinkat"
 
 let unlink ?dirfd ~dir path =
-  with_dirfd "unlink" dirfd @@ fun dirfd ->
+  Fd.use_exn_opt "unlink" dirfd @@ fun dirfd ->
   let path = nt_path dirfd path in
   in_worker_thread ~label:"unlink" @@ fun () ->
   eio_unlinkat dirfd path dir
@@ -315,8 +374,8 @@ let unlink ?dirfd ~dir path =
 external eio_renameat : Unix.file_descr option -> string -> Unix.file_descr option -> string -> unit = "caml_eio_windows_renameat"
 
 let rename ?old_dir old_path ?new_dir new_path =
-  with_dirfd "rename-old" old_dir @@ fun old_dir ->
-  with_dirfd "rename-new" new_dir @@ fun new_dir ->
+  Fd.use_exn_opt "rename-old" old_dir @@ fun old_dir ->
+  Fd.use_exn_opt "rename-new" new_dir @@ fun new_dir ->
   let old_path = nt_path old_dir old_path and new_path = nt_path new_dir new_path in
   in_worker_thread ~label:"rename" @@ fun () ->
   eio_renameat old_dir old_path new_dir new_path
@@ -342,7 +401,7 @@ let symlink ?(to_dir=false) ~link_to new_dir new_path =
   symlink_raw ~to_dir ~target:(symlink_target link_to) new_dir new_path
 
 let chmod ~mode new_dir new_path =
-  with_dirfd "chmod" new_dir @@ fun new_dir ->
+  Fd.use_exn_opt "chmod" new_dir @@ fun new_dir ->
   match new_dir with
   | Some _ -> raise (Unix.Unix_error (Unix.EOPNOTSUPP, "chmod", new_path))
   | None ->

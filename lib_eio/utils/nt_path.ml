@@ -221,10 +221,10 @@ let relative_components path =
   go [] (String.split_on_char '\\' path)
 
 let relative path =
-  if not (is_relative path) then None
+  if not (is_relative path) then `Not_relative
   else match relative_components (backslashes path) with
-    | Some p when is_relative p -> Some p
-    | _ -> None
+    | Some p when is_relative p -> `Relative p
+    | _ -> `Outside_sandbox
 
 (* Normalising absolute NT targets could change which object they name. *)
 let beneath ~root p =
@@ -270,7 +270,10 @@ let resolve_link ?root ~parent target =
     in
     if p = "" || String.contains p '/' || ambiguous then None
     else match classify p with
-      | `Relative when is_relative parent -> relative (join parent p)
+      | `Relative when is_relative parent ->
+        (match relative (join parent p) with
+         | `Relative path -> Some path
+         | `Not_relative | `Outside_sandbox -> None)
       | (`Relative | `Rooted as kind) when not (is_relative parent) ->
         let vol, base = split_volume (to_win32 parent) in
         let base = if kind = `Rooted then "" else base in
