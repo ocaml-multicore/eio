@@ -69,6 +69,17 @@ val sleep : float -> unit
     without having to plumb {!Eio.Stdenv.mono_clock} through your code.
     It can also be used in programs that don't care about tracking determinism. *)
 
+val with_tmpdir :
+  ?perm:Eio.File.Unix_perm.t ->
+  ?prefix:string ->
+  ?suffix:string ->
+  ?keep:bool ->
+  (Eio.Fs.dir_ty Eio.Path.t -> 'a) -> 'a
+(** [with_tmpdir fn] calls {! Eio.Path.open_tmpdir} with the default temporary
+    directory according to your system. On Unix-like systems this will be the
+    value of the [TMPDIR] environment variable. On Windows, it will be the
+    value of the [TEMP] environment variable. *)
+
 val run_in_systhread : ?label:string -> (unit -> 'a) -> 'a
 (** [run_in_systhread fn] runs the function [fn] using a pool of system threads ({! Thread.t}).
 
@@ -157,6 +168,7 @@ module Private : sig
     | Get_monotonic_clock : Eio.Time.Mono.ty r Effect.t
     | Pipe : Eio.Switch.t -> (source_ty r * sink_ty r) Effect.t    (** See {!pipe} *)
     | Import_file : Fd.t -> File.rw_ty r Effect.t            (** See {!File.import_rw} *)
+    | Tmpdir : (Switch.t -> Eio.Fs.dir_ty Eio.Path.t) Effect.t
 
   module Rcfd = Rcfd
 

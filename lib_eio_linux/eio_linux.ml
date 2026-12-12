@@ -101,6 +101,13 @@ let run_event_loop (type a) ?fallback config (main : _ -> a) arg : a =
     effc = fun (type a) (e : a Effect.t) : ((a, Sched.exit) continuation -> Sched.exit) option ->
       match e with
       | Eio_unix.Private.Get_monotonic_clock -> Some (fun k -> continue k Time.mono_clock)
+      | Eio_unix.Private.Tmpdir -> Some (fun k ->
+          let fn sw =
+            let path = Unix.getenv "TMPDIR" in
+            Eio.Path.open_subtree ~sw Eio.Path.(Fs.fs  / path)
+          in
+          continue k fn
+      )
       | Eio_unix.Private.Import_file fd -> Some (fun k ->
           continue k (Flow.of_fd fd :> Eio_unix.File.rw_ty r)
         )

@@ -242,3 +242,35 @@ let sync_dir t =
   with Exn.Io _ as ex ->
     let bt = Printexc.get_raw_backtrace () in
     Exn.reraise_with_context ex bt "synchronising %a" pp t
+
+let invalid_affix s =
+  String.exists (function
+    | '/' | '\\' -> true
+    | _ -> false) s
+  || String.equal s "."
+  || String.equal s ".."
+
+let open_tmpdir ~sw ?(perm = 0o700) ?(prefix = "tmp-") ?(suffix = "")
+    ?(keep = false) dir =
+  if invalid_affix prefix then Fmt.invalid_arg "tmpdir prefix is invalid: %s" prefix;
+  if invalid_affix suffix then Fmt.invalid_arg "tmpdir suffix is invalid: %s" suffix;
+  let dir = open_subtree ~sw dir in
+  let rec try_to_mkdir retries =
+    let name = Printf.sprintf "%s%08x%s" prefix (Random.bits ()) suffix in
+    let path = dir / name in
+    match mkdir ~perm path with
+    | () -> path
+    | exception Exn.Io (Fs.E (Already_exists _), _) when retries > 0 ->
+      try_to_mkdir (retries - 1)
+  in
+  let path = try_to_mkdir 5 in
+  let tmpdir = open_dir ~sw path in
+  if not keep then
+    Switch.on_release sw (fun () ->
+      (* Calling rmtree on tmpdir will result in unlinkat failures, so we first
+         clear the directory using the FD and then try to remove the now empty
+         directory by its path. *)
+      let fpaths = read_dir tmpdir |> List.map ((/) tmpdir) in
+      List.iter (rmtree ~missing_ok:true) fpaths;
+      rmdir path);
+  tmpdir

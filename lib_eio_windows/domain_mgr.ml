@@ -47,6 +47,13 @@ let run_event_loop fn x =
     effc = fun (type a) (e : a Effect.t) : ((a, Sched.exit) continuation -> Sched.exit) option ->
       match e with
       | Eio_unix.Private.Get_monotonic_clock -> Some (fun k -> continue k Time.mono_clock)
+      | Eio_unix.Private.Tmpdir -> Some (fun k ->
+          let fn sw =
+            let path = Unix.getenv "TEMP" in
+            Eio.Path.open_subtree ~sw Eio.Path.(Fs.fs  / path)
+          in
+          continue k fn
+      )
       | Eio_unix.Private.Import_file fd -> import (fun () ->
           Fd.use_exn "Import_file" fd Unix.set_nonblock;
           (Flow.of_fd fd :> Eio_unix.File.rw_ty r)

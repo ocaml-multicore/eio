@@ -2048,3 +2048,56 @@ Can't check that fsync actually worked, but at least make sure it doesn't crash:
 +sync_dir <dir1> -> ok
 - : unit = ()
 ```
+
+# Temporary directories
+
+Temporary directories can be kept.
+
+```ocaml
+# run @@ fun env ->
+  let cwd = Eio.Stdenv.cwd env in
+  let mk_tmp ?keep () =
+    Eio.Switch.run @@ fun sw ->
+    let e = Eio.Path.open_tmpdir ~sw ?keep cwd in
+    Eio.traceln "created tmpdir";
+    Eio.Path.save ~create:(`Exclusive 0o644) (e / "foo.txt") "hello";
+    Eio.traceln "wrote foo.txt in tmp";
+    Eio.Path.native_exn e
+  in
+  let tmp = mk_tmp () in
+  Eio.traceln "tmpdir still exists? %b" (Eio.Path.is_directory (cwd / tmp));
+  let tmp2 = mk_tmp ~keep:true () in
+  Eio.traceln "tmpdir still exists? %b" (Eio.Path.is_directory (cwd / tmp2));;
++created tmpdir
++wrote foo.txt in tmp
++tmpdir still exists? false
++created tmpdir
++wrote foo.txt in tmp
++tmpdir still exists? true
+- : unit = ()
+```
+
+Temporary directories are restricted and affixes validated.
+
+```ocaml
+# run @@ fun _ ->
+  Eio_unix.with_tmpdir @@ fun e ->
+  try Eio.Path.save ~create:(`Exclusive 0o644) (e / "../foo.txt") "Escape?" with
+  | Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied _), _) -> Eio.traceln "permission denied";
+  Eio_unix.with_tmpdir ~prefix:"../" @@ fun e ->
+  assert false (* prefix invalid *)
++permission denied
+Exception: Invalid_argument "tmpdir prefix is invalid: ../".
+```
+
+Something sensible happens if `TMPDIR` or `TEMP` are not defined.
+
+<!-- $MDX version>=5.5 -->
+```ocaml
+# run @@ fun _ ->
+  Unix.unsetenv "TEMP";
+  Unix.unsetenv "TMPDIR";
+  Eio_unix.with_tmpdir @@ fun _ ->
+  Eio.traceln "No tmpdir?";;
+Exception: Failure "The temporary directory environment variable is unset".
+```
