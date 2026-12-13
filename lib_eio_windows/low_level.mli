@@ -122,9 +122,6 @@ module Flags : sig
     val rdonly : t
     val rdwr : t
     val wronly : t
-    val creat : t
-    val excl : t
-    val trunc : t
 
     val generic_read : t
     val generic_write : t
@@ -183,12 +180,11 @@ end
 val openat : ?dirfd:fd -> ?beneath:bool -> ?follow:follow -> sw:Switch.t -> string -> Flags.Open.t -> Flags.Disposition.t -> Flags.Create.t -> fd
 (** [openat ?dirfd ~sw path ...] opens [path], relative to [dirfd] if given
     and otherwise a Win32 path, relative to the current directory.
+    The returned descriptor is blocking and is not inherited by child processes.
 
     @param beneath If [true], fail with [ELOOP] rather than follow any link on
                    the way to [path], including at the leaf unless [follow = Open_link].
                    [path] cannot use [".."] relative to [dirfd], so this keeps it beneath [dirfd].
                    Since 1.7.
 
-    @param follow [Nofollow] fails with [ELOOP] if the leaf is a link, but follows links before it.
-
-    Note: the returned FD is always non-blocking and close-on-exec. *)
+    @param follow [Nofollow] fails with [ELOOP] if the leaf is a link, but follows links before it. *)

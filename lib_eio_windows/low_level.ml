@@ -212,16 +212,11 @@ let pwritev = unsupported_positioned_io "pwritev"
 module Flags = struct
   module Open = struct
     type t = int
-    let rdonly = Config.o_rdonly
-    let rdwr = Config.o_rdwr
-    let wronly = Config.o_wronly
-    let cloexec = Config.o_noinherit
-    let creat = Config.o_creat
-    let excl = Config.o_excl
-    let trunc = Config.o_trunc
-
     let generic_read = Config.generic_read
     let generic_write = Config.generic_write
+    let rdonly = generic_read
+    let wronly = generic_write
+    let rdwr = rdonly lor wronly
     let synchronise = Config.synchronize
     let append = Config.file_append_data
 
@@ -279,7 +274,7 @@ let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
   with_dirfd "openat" dirfd @@ fun dirfd ->
   Switch.check sw;
   let path = nt_path dirfd path in
-  let flags = Flags.Open.(flags + cloexec) in
+  let flags = Flags.Open.(flags + synchronise) in
   (* FILE_CREATE must test the leaf itself, even if it is a dangling link. *)
   let open_link = follow = Open_link || dis = Flags.Disposition.create in
   in_worker_thread ~label:"openat" (fun () ->
@@ -294,7 +289,7 @@ let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
         eio_openat (Some parent) ~beneath:true ~open_link leaf flags dis create
       | _ -> eio_openat dirfd ~beneath ~open_link path flags dis create
     )
-  |> Fd.of_unix ~sw ~blocking:false ~close_unix:true
+  |> Fd.of_unix ~sw ~blocking:true ~close_unix:true
 
 let read_link ?dirfd path =
   Switch.run @@ fun sw ->
