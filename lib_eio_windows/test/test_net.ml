@@ -29,6 +29,7 @@ let run_server ~sw msg socket =
 let test_client_server env addr () =
   Eio.Switch.run @@ fun sw ->
   let server = Eio.Net.listen env#net ~sw ~reuse_addr:true ~backlog:5 addr in
+  let addr = Eio.Net.listening_addr server in
   let msg = "From the server" in
   Fiber.both
     (fun () -> run_server ~sw msg server)
@@ -37,23 +38,27 @@ let test_client_server env addr () =
       Alcotest.(check string) "same message" msg client_msg
     )
 
+let udp_addr socket =
+  Eio_unix.Fd.use_exn "getsockname" (Eio_unix.Net.fd socket) Unix.getsockname
+  |> Eio_unix.Net.sockaddr_of_unix_datagram
+
 let run_dgram addr ~net sw msg =
-  let e1 = `Udp (addr, 8081) in
-  let e2 = `Udp (addr, 8082) in
-  let listening_socket = Eio.Net.datagram_socket ~sw net e2 in
+  let socket () = Eio.Net.datagram_socket ~sw net (`Udp (addr, 0)) in
+  let listening_socket = socket () in
+  let dst = udp_addr listening_socket in
   Fiber.both
     (fun () ->
       let buf = Cstruct.create 20 in
-      traceln "Waiting to receive data on %a" Eio.Net.Sockaddr.pp e2;
+      traceln "Waiting to receive data on %a" Eio.Net.Sockaddr.pp dst;
       let addr, recv = Eio.Net.recv listening_socket buf in
       traceln "Received message from %a"
       Eio.Net.Sockaddr.pp addr;
       Alcotest.(check string) "same udp msg" msg (Cstruct.(to_string (sub buf 0 recv)))
     )
     (fun () ->
-      let e = Eio.Net.datagram_socket ~sw net e1 in
-      traceln "Sending data from %a to %a" Eio.Net.Sockaddr.pp e1 Eio.Net.Sockaddr.pp e2;
-      Eio.Net.send e ~dst:e2 [Cstruct.of_string msg])
+      let e = socket () in
+      traceln "Sending data from %a to %a" Eio.Net.Sockaddr.pp (udp_addr e) Eio.Net.Sockaddr.pp dst;
+      Eio.Net.send e ~dst [Cstruct.of_string msg])
 
 let test_udp env addr () =
   Eio.Switch.run @@ fun sw ->
@@ -63,9 +68,8 @@ let test_udp_reset ~connected env () =
   Switch.run @@ fun sw ->
   let socket sw = Eio.Net.datagram_socket ~sw env#net (`Udp (Eio.Net.Ipaddr.V4.loopback, 0)) in
   let use s = Eio_unix.Fd.use_exn "udp-reset" (Eio_unix.Net.fd s) in
-  let addr s = Eio_unix.Net.sockaddr_of_unix_datagram (use s Unix.getsockname) in
   let client = socket sw and sender = socket sw in
-  let closed = Switch.run (fun sw -> addr (socket sw)) in
+  let closed = Switch.run (fun sw -> udp_addr (socket sw)) in
   let packet = [Cstruct.of_string "x"] and buf = Cstruct.create 1 in
   Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
   if connected then (
@@ -76,16 +80,16 @@ let test_udp_reset ~connected env () =
     | exception Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
   ) else (
     Eio.Net.send client ~dst:closed packet;
-    Eio.Net.send sender ~dst:(addr client) packet;
+    Eio.Net.send sender ~dst:(udp_addr client) packet;
     let src, n = Eio.Net.recv client buf in
-    Alcotest.(check bool) "sender" true (src = addr sender);
+    Alcotest.(check bool) "sender" true (src = udp_addr sender);
     Alcotest.(check string) "payload" "x" (Cstruct.to_string (Cstruct.sub buf 0 n))
   )
 
 let test_fd env addr () =
   Eio.Switch.run @@ fun sw ->
-  let addr = `Tcp (addr, 8081) in
-  let server = Eio.Net.listen env#net ~sw ~reuse_addr:true ~backlog:5 addr in
+  let server = Eio.Net.listen env#net ~sw ~backlog:5 (`Tcp (addr, 0)) in
+  let addr = Eio.Net.listening_addr server in
   Alcotest.(check bool) "Listening socket has Unix FD" (Eio_unix.Resource.fd_opt server <> None) true;
   let have_client, have_server =
     Fiber.pair
@@ -180,8 +184,8 @@ let tests () = [
   "catch socket import error", `Quick, test_import_error;
   "unsupported datagram socket", `Quick, test_unsupported_datagram;
   "resolver service and error codes", `Quick, test_resolve;
-  "tcp-ip4", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V4.loopback, 8081)));
-  "tcp-ip6", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V6.loopback, 8081)));
+  "tcp-ip4", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)));
+  "tcp-ip6", `Quick, (fun env -> test_client_server env (`Tcp (Eio.Net.Ipaddr.V6.loopback, 0)));
   "unix", `Quick, (fun env -> test_client_server env (`Unix "eio-test.sock"));
   "abstract Unix addresses", `Quick, test_abstract_socket;
   "unconnected UDP reset", `Quick, test_udp_reset ~connected:false;
