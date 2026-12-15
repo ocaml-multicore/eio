@@ -118,6 +118,11 @@ let try_chown ?uid ?gid path ~follow =
   match Eio.Path.chown ?uid ?gid ~follow path with
   | () -> traceln "chown %a -> ok" Path.pp path
   | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
+
+let try_with_tmpdir ?prefix ?suffix fn =
+  match Eio_unix.with_tmpdir ?prefix ?suffix fn with
+  | () -> ()
+  | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
 ```
 
 # Basic test cases
@@ -2077,17 +2082,28 @@ Temporary directories can be kept.
 - : unit = ()
 ```
 
-Temporary directories are restricted and affixes validated.
+Temporary directories are restricted.
 
 ```ocaml
 # run @@ fun _ ->
   Eio_unix.with_tmpdir @@ fun e ->
-  try Eio.Path.save ~create:(`Exclusive 0o644) (e / "../foo.txt") "Escape?" with
-  | Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied _), _) -> Eio.traceln "permission denied";
-  Eio_unix.with_tmpdir ~prefix:"../" @@ fun e ->
-  assert false (* prefix invalid *)
+  try
+    Eio.Path.save ~create:(`Exclusive 0o644) (e / "../foo.txt") "Escape?"
+  with
+    | Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied _), _) -> Eio.traceln "permission denied"
 +permission denied
-Exception: Invalid_argument "tmpdir prefix is invalid: ../".
+- : unit = ()
+```
+
+Affixes are validated.
+
+```ocaml
+# run @@ fun _ ->
+  try_with_tmpdir ~prefix:"../" ignore;
+  try_with_tmpdir ~suffix:"\\path" ignore;
++Invalid_argument("tmpdir prefix is invalid: ../")
++Invalid_argument("tmpdir suffix is invalid: \\path")
+- : unit = ()
 ```
 
 Something sensible happens if `TMPDIR` or `TEMP` are not defined.
@@ -2097,7 +2113,8 @@ Something sensible happens if `TMPDIR` or `TEMP` are not defined.
 # run @@ fun _ ->
   Unix.unsetenv "TEMP";
   Unix.unsetenv "TMPDIR";
-  Eio_unix.with_tmpdir @@ fun _ ->
+  try_with_tmpdir @@ fun _ ->
   Eio.traceln "No tmpdir?";;
-Exception: Failure "The temporary directory environment variable is unset".
++Failure("The temporary directory environment variable is unset")
+- : unit = ()
 ```
