@@ -157,6 +157,23 @@ let test_open_access _env () =
   check L.Flags.Open.wronly ~read:false ~write:true;
   check L.Flags.Open.rdwr ~read:true ~write:true
 
+let test_long_path _env () =
+  let module L = Eio_windows.Low_level in
+  Switch.run @@ fun sw ->
+  let dirfd = L.openat ~sw "." L.Flags.Open.generic_read L.Flags.Disposition.open_ L.Flags.Create.directory in
+  let long = String.make 32767 'a' in
+  let reject fn =
+    match fn () with
+    | exception Unix.Unix_error (ENAMETOOLONG, _, _) -> ()
+    | () -> Alcotest.fail "expected ENAMETOOLONG"
+  in
+  reject (fun () -> L.unlink ~dirfd ~dir:false long);
+  with_stdlib_temp_file "rename" @@ fun path ->
+  write_file path "intact";
+  reject (fun () -> L.rename ~old_dir:dirfd long path);
+  reject (fun () -> L.rename path ~new_dir:dirfd (long ^ "a"));
+  Alcotest.(check string) "source unchanged" "intact" (read_file path)
+
 let test_native env () =
   let cwd = Eio.Stdenv.cwd env in
   (* Lexical, so nothing needs to exist. *)
@@ -1233,6 +1250,7 @@ let tests () = [
   "absolute-join", `Quick, test_absolute_join;
   "split-join", `Quick, test_split_join;
   "open-access", `Quick, test_open_access;
+  "long-path", `Quick, test_long_path;
   "native", `Quick, test_native;
   "cwd-abs-path", `Quick, test_cwd_no_access_abs;
   "create-exclusive", `Quick, test_exclusive;

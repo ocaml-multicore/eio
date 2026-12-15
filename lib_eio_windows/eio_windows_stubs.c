@@ -59,6 +59,20 @@ CAMLprim value caml_eio_windows_readv(value v_fd, value v_bufs)
 
 // File-system operations
 
+static UNICODE_STRING nt_path(value path, const char *op)
+{
+  UNICODE_STRING name;
+  caml_unix_check_path(path, op);
+  wchar_t *buf = caml_stat_strdup_to_utf16(String_val(path));
+  RtlInitUnicodeString(&name, buf);
+  /* RtlInitUnicodeString silently truncates names that do not fit. */
+  if (buf[name.Length / sizeof(wchar_t)] != L'\0') {
+    caml_stat_free(buf);
+    caml_unix_error(ENAMETOOLONG, op, path);
+  }
+  return name;
+}
+
 CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_open_link, value v_pathname, value v_desired_access, value v_create_disposition, value v_create_options)
 {
   CAMLparam2(v_dirfd, v_pathname);
@@ -66,14 +80,10 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
   HANDLE h, dir;
   OBJECT_ATTRIBUTES obj_attr;
   IO_STATUS_BLOCK io_status;
-  wchar_t *pathname;
-  UNICODE_STRING relative;
   NTSTATUS r;
 
-  caml_unix_check_path(v_pathname, "openat");
   result = caml_win32_alloc_handle(INVALID_HANDLE_VALUE);
-  pathname = caml_stat_strdup_to_utf16(String_val(v_pathname));
-  RtlInitUnicodeString(&relative, pathname);
+  UNICODE_STRING relative = nt_path(v_pathname, "openat");
 
   dir = Is_some(v_dirfd) ? Handle_val(Some_val(v_dirfd)) : NULL;
 
@@ -97,7 +107,7 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
   r = NtCreateFile(&h, access, &obj_attr, &io_status, NULL, FILE_ATTRIBUTE_NORMAL,
                    share, disposition, options, NULL, 0);
   caml_leave_blocking_section();
-  caml_stat_free(pathname);
+  caml_stat_free(relative.Buffer);
 
   if (!NT_SUCCESS(r)) {
     DWORD err = RtlNtStatusToDosError(r);
@@ -258,7 +268,6 @@ CAMLprim value caml_eio_windows_symlinkat(value v_dir, value v_path, value v_to_
     char bytes[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
   } buffer;
   size_t header = FIELD_OFFSET(REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer);
-  caml_unix_check_path(v_path, "symlink");
   caml_unix_check_path(Field(v_data, 0), "symlink");
   caml_unix_check_path(Field(v_data, 1), "symlink");
   wchar_t *target = caml_stat_strdup_to_utf16(String_val(Field(v_data, 0)));
@@ -285,7 +294,6 @@ CAMLprim value caml_eio_windows_symlinkat(value v_dir, value v_path, value v_to_
   HANDLE dir = Handle_val(v_dir), h;
   OBJECT_ATTRIBUTES attr;
   IO_STATUS_BLOCK io;
-  UNICODE_STRING name;
   DWORD err = 0, returned;
   NTSTATUS status;
   PVOID privilege_state = NULL;
@@ -293,8 +301,7 @@ CAMLprim value caml_eio_windows_symlinkat(value v_dir, value v_path, value v_to_
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
   pRtlAcquirePrivilege acquire = (pRtlAcquirePrivilege)GetProcAddress(ntdll, "RtlAcquirePrivilege");
   pRtlReleasePrivilege release = (pRtlReleasePrivilege)GetProcAddress(ntdll, "RtlReleasePrivilege");
-  wchar_t *path = caml_stat_strdup_to_utf16(String_val(v_path));
-  RtlInitUnicodeString(&name, path);
+  UNICODE_STRING name = nt_path(v_path, "symlink");
   InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, dir, NULL);
   ULONG options = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT |
     (Bool_val(v_to_dir) ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
@@ -314,7 +321,7 @@ CAMLprim value caml_eio_windows_symlinkat(value v_dir, value v_path, value v_to_
   }
   if (privilege_state) release(privilege_state);
   caml_leave_blocking_section();
-  caml_stat_free(path);
+  caml_stat_free(name.Buffer);
   if (err) {
     caml_win32_maperr(err);
     uerror("symlink", v_path);
@@ -328,13 +335,9 @@ CAMLprim value caml_eio_windows_unlinkat(value v_dirfd, value v_pathname, value 
   HANDLE h, dir;
   OBJECT_ATTRIBUTES obj_attr;
   IO_STATUS_BLOCK io_status;
-  wchar_t *pathname;
-  UNICODE_STRING relative;
   NTSTATUS r;
 
-  caml_unix_check_path(v_pathname, "unlinkat");
-  pathname = caml_stat_strdup_to_utf16(String_val(v_pathname));
-  RtlInitUnicodeString(&relative, pathname);
+  UNICODE_STRING relative = nt_path(v_pathname, "unlinkat");
 
   dir = Is_some(v_dirfd) ? Handle_val(Some_val(v_dirfd)) : NULL;
 
@@ -400,7 +403,7 @@ retry_open:
   CloseHandle(h);
 done:
   caml_leave_blocking_section();
-  caml_stat_free(pathname);
+  caml_stat_free(relative.Buffer);
   if (err) {
     caml_win32_maperr(err);
     uerror("unlinkat", v_pathname);
@@ -418,8 +421,7 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   HANDLE h, old_dir, new_dir;
   OBJECT_ATTRIBUTES obj_attr;
   IO_STATUS_BLOCK io_status;
-  UNICODE_STRING relative;
-  wchar_t *old_path, *new_path;
+  wchar_t *new_path;
   union {
     FILE_RENAME_INFO info;
     char bytes[sizeof(FILE_RENAME_INFO) + UNICODE_STRING_MAX_BYTES];
@@ -428,7 +430,6 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   size_t name_len, info_size;
   NTSTATUS r;
 
-  caml_unix_check_path(v_old_path, "renameat");
   caml_unix_check_path(v_new_path, "renameat");
   old_dir = Is_some(v_old_fd) ? Handle_val(Some_val(v_old_fd)) : NULL;
   new_dir = Is_some(v_new_fd) ? Handle_val(Some_val(v_new_fd)) : NULL;
@@ -447,8 +448,7 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   memcpy(info->FileName, new_path, name_len);
   caml_stat_free(new_path);
 
-  old_path = caml_stat_strdup_to_utf16(String_val(v_old_path));
-  RtlInitUnicodeString(&relative, old_path);
+  UNICODE_STRING relative = nt_path(v_old_path, "renameat");
   InitializeObjectAttributes(&obj_attr, &relative, OBJ_CASE_INSENSITIVE, old_dir, NULL);
   caml_enter_blocking_section_no_pending();
   r = NtCreateFile(
@@ -476,7 +476,7 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
     CloseHandle(h);
   }
   caml_leave_blocking_section();
-  caml_stat_free(old_path);
+  caml_stat_free(relative.Buffer);
   if (!NT_SUCCESS(r)) {
     caml_win32_maperr(RtlNtStatusToDosError(r));
     uerror("renameat", opened ? v_new_path : v_old_path);
