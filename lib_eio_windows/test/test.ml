@@ -95,12 +95,15 @@ let write_prefix () =
   in
   Alcotest.(check int) "reported bytes" received sent
 
-let () =
+let run_tests () =
   let run (name, speed, test) =
     name, speed, (fun () -> Eio_windows.run (fun env -> test env ()))
   in
   let suites = [
     "flow", ["single_write reports its prefix", `Quick, (fun _ -> write_prefix)];
+    "iocp", Test_iocp.tests ();
+    "pipe-readiness", Test_pipe_readiness.tests ();
+    "pipe-reads", Test_pipe_reads.tests ();
     "net", Test_net.tests ();
     "fs", Test_fs.tests ();
     "process", Test_process.tests ();
@@ -110,3 +113,10 @@ let () =
     "await", Await_fd.tests;
   ] in
   Alcotest.run "eio_windows" (List.map (fun (name, tests) -> name, List.map run tests) suites)
+
+let () =
+  match Array.to_list Sys.argv with
+  | [_; "--pipe-stdin-child"] -> Test_pipe_reads.read_stdin ~socket:false ()
+  | [_; "--socket-stdin-child"] -> Test_pipe_reads.read_stdin ~socket:true ()
+  | [_; "--merged-output"] -> Test_process.write_merged_output ()
+  | _ -> run_tests ()

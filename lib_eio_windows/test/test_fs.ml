@@ -157,6 +157,23 @@ let test_open_access _env () =
   check L.Flags.Open.wronly ~read:false ~write:true;
   check L.Flags.Open.rdwr ~read:true ~write:true
 
+let test_long_path _env () =
+  let module L = Eio_windows.Low_level in
+  Switch.run @@ fun sw ->
+  let dirfd = L.openat ~sw "." L.Flags.Open.generic_read L.Flags.Disposition.open_ L.Flags.Create.directory in
+  let long = String.make 32767 'a' in
+  let reject fn =
+    match fn () with
+    | exception Unix.Unix_error (ENAMETOOLONG, _, _) -> ()
+    | () -> Alcotest.fail "expected ENAMETOOLONG"
+  in
+  reject (fun () -> L.unlink ~dirfd ~dir:false long);
+  with_stdlib_temp_file "rename" @@ fun path ->
+  write_file path "intact";
+  reject (fun () -> L.rename ~old_dir:dirfd long path);
+  reject (fun () -> L.rename path ~new_dir:dirfd (long ^ "a"));
+  Alcotest.(check string) "source unchanged" "intact" (read_file path)
+
 let test_native env () =
   let cwd = Eio.Stdenv.cwd env in
   (* Lexical, so nothing needs to exist. *)
@@ -237,6 +254,39 @@ let test_read_open_out ~append env () =
   Alcotest.(check string) "read from open_out" "a" (Cstruct.to_string byte);
   Eio.Flow.copy_string "x" file;
   Alcotest.(check string) "write position" (if append then "abx" else "ax") (Path.load path)
+
+let test_append_cursors _env () =
+  with_stdlib_temp_file "eio-append" @@ fun path ->
+  Switch.run @@ fun sw ->
+  let open_append () =
+    let fd = Iocp.openfile path [O_RDWR; O_APPEND; O_CLOEXEC] 0 in
+    Eio_unix.File.import_rw ~sw ~close_unix:true fd
+  in
+  let a = open_append () and b = open_append () in
+  Fiber.both (fun () -> Eio.Flow.copy_string "a" a) (fun () -> Eio.Flow.copy_string "b" b);
+  let contents = read_file path in
+  Alcotest.(check int) "appended bytes" 2 (String.length contents);
+  List.iter (fun (fd, byte) ->
+      let pos = Eio.File.seek fd Int63.zero `Cur in
+      Alcotest.(check int) "cursor after own write" (1 + String.index contents byte) (Int63.to_int pos)
+    ) [a, 'a'; b, 'b']
+
+let test_unbuffered_pwrite _env () =
+  let module L = Eio_windows.Low_level in
+  with_stdlib_temp_file "eio-unbuffered" @@ fun path ->
+  Switch.run @@ fun sw ->
+  let fd = L.openat ~sw path L.Flags.Open.(generic_read + generic_write + synchronise)
+      L.Flags.Disposition.open_ L.Flags.Create.(non_directory + no_intermediate_buffering + write_through) in
+  (* A mapped page provides a sector-aligned buffer. *)
+  let length = 65536 in
+  let exe = Unix.openfile Sys.executable_name [O_RDONLY; O_CLOEXEC] 0 in
+  let data = Fun.protect ~finally:(fun () -> Unix.close exe) (fun () ->
+      Unix.map_file exe Bigarray.char Bigarray.c_layout false [|length|]
+      |> Bigarray.array1_of_genarray |> Cstruct.of_bigarray) in
+  Alcotest.(check int) "aligned write" length (L.pwritev fd ~file_offset:Int63.zero [|data|]);
+  match L.pwritev fd ~file_offset:(Int63.of_int 1) [|Cstruct.of_string "x"|] with
+  | _ -> Alcotest.fail "unaligned write to an unbuffered file succeeded"
+  | exception Unix.Unix_error (EINVAL, _, _) -> ()
 
 let test_mkdir env () =
   let cwd = Eio.Stdenv.cwd env in
@@ -386,17 +436,14 @@ let test_remove_dir env () =
   in
   ()
 
-let test_positioned_io_unavailable env () =
+let test_positioned_io env () =
   with_stdlib_temp_file "eio-positioned" @@ fun path ->
   Path.with_open_out ~create:`Never (Eio.Stdenv.fs env / path) @@ fun file ->
-  let bufs = [Cstruct.create 1] and file_offset = Int63.zero in
-  let check op f =
-    match f () with
-    | () -> Alcotest.failf "%s succeeded" op
-    | exception Eio.Io (Eio.Exn.Not_available _, _) -> ()
-  in
-  check "pread" (fun () -> ignore (Eio.File.pread file ~file_offset bufs));
-  check "pwrite" (fun () -> Eio.File.pwrite_all file ~file_offset bufs)
+  let file_offset = Int63.one in
+  Eio.File.pwrite_all file ~file_offset [Cstruct.of_string "x"];
+  let buf = Cstruct.create 1 in
+  Eio.File.pread_exact file ~file_offset [buf];
+  Alcotest.(check string) "read at offset 1" "x" (Cstruct.to_string buf)
 
 (* Absolute Win32 paths via the unsandboxed [fs] (#931) *)
 let test_fs_absolute_read env () =
@@ -434,6 +481,29 @@ let test_fs_absolute_mkdir_rmdir env () =
   Path.rmdir (fs / path);
   Alcotest.(check bool) "dir gone" false (Sys.file_exists path)
 
+let check_one_open_job path =
+  let jobs = ref 0 in
+  Effect.Deep.try_with (fun () -> Path.with_open_in path ignore) () {
+    effc = fun (type a) (eff : a Effect.t) -> match eff with
+      | Eio_unix.Private.Thread_pool.Run_in_systhread _ ->
+        Some (fun (k : (a, unit) Effect.Deep.continuation) ->
+            incr jobs;
+            Effect.Deep.continue k (Effect.perform eff))
+      | _ -> None
+  };
+  Alcotest.(check int) "worker jobs per sandboxed open" 1 !jobs
+
+let test_sandbox_open_worker env () =
+  let name = Filename.temp_file ~temp_dir:"." "sandbox-open-" "" in
+  let link = name ^ ".link" in
+  with_cleanup [link; name] @@ fun () ->
+  let cwd = Eio.Stdenv.cwd env in
+  check_one_open_job (cwd / name);
+  if Unix.has_symlink () then (
+    Unix.symlink (Filename.basename name) link;
+    check_one_open_job (cwd / link)
+  )
+
 let test_fs_relative_read env () =
   let fs = Eio.Stdenv.fs env in
   let name = "fs-rel-test-file" in
@@ -449,11 +519,9 @@ let test_dos_device env () =
   with_cleanup [literal] @@ fun () ->
   write_file literal "literal";
   let null = fs / Filename.null in
-  Path.with_open_in null (fun flow ->
-      let fd = Option.get (Eio_unix.Resource.fd_opt flow) in
-      Eio_unix.Fd.use_exn "read" fd @@ fun fd ->
-      Alcotest.(check int) "Filename.null reads as EOF" 0 (Unix.read fd (Bytes.create 1) 0 1)
-    );
+  List.iter (fun name ->
+      Alcotest.(check string) "null device reads as EOF" "" (Path.load (fs / name))
+    ) [Filename.null; Filename.concat (Sys.getcwd ()) Filename.null; {|\\.\NUL|}];
   Path.with_open_out ~create:`Never null (fun out ->
       Eio.Process.run ~stdout:out (Eio.Stdenv.process_mgr env) ["cmd.exe"; "/d"; "/c"; "echo discarded"]
     );
@@ -536,11 +604,16 @@ let test_stat_directory env () =
   check_kind ~follow:true (cwd / "stat-dir") `Directory;
   check_kind ~follow:false (cwd / "stat-dir") `Directory
 
+external reopen_for_delete : Unix.file_descr -> Unix.file_descr = "caml_test_reopen_for_delete"
+
 let test_stat_regular_file env () =
   let cwd = Eio.Stdenv.cwd env in
   let fs = Eio.Stdenv.fs env in
   with_cleanup ["stat-file"] @@ fun () ->
   Path.save ~create:(`Exclusive 0o600) (cwd / "stat-file") "data";
+  let fd = Unix.openfile "stat-file" [O_RDONLY; O_SHARE_DELETE] 0 in
+  let h = Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> reopen_for_delete fd) in
+  Fun.protect ~finally:(fun () -> Unix.close h) @@ fun () ->
   let abs = Filename.concat (Sys.getcwd ()) "stat-file" in
   check_kind ~follow:true (cwd / "stat-file") `Regular_file;
   check_kind ~follow:false (cwd / "stat-file") `Regular_file;
@@ -580,14 +653,45 @@ let test_rename env () =
   try_mkdir (cwd / "rn-dir");
   Path.rename (cwd / "rn-c") (cwd / "rn-dir" / "moved");
   Alcotest.(check string) "moved into a directory" "a" (read_file "rn-dir\\moved");
-  Path.rename (cwd / "rn-dir") (cwd / "rn-dir2");
-  Alcotest.(check bool) "directory renamed" true (Sys.is_directory "rn-dir2");
+  Path.with_subtree (cwd / "rn-dir") (fun dir ->
+      Path.rename (cwd / "rn-dir") (cwd / "rn-dir2");
+      Path.mkdir ~perm:0o700 (cwd / "rn-dir");
+      write_file "rn-dir\\moved" "replacement";
+      Alcotest.(check string) "renamed subtree" "a" (Path.load (dir / "moved"))
+    );
   let abs = Filename.concat (Sys.getcwd ()) in
   Path.rename (fs / abs "rn-dir2\\moved") (fs / abs "rn-a");
   Alcotest.(check string) "renamed through fs" "a" (read_file "rn-a");
   match Path.rename (cwd / "rn-a") (cwd / "..\\rn-escaped") with
   | () -> Alcotest.fail "Expected permission denied"
   | exception Eio.Io (Eio.Fs.E (Permission_denied _), _) -> ()
+
+external posix_unlink_rename : Unix.file_descr -> bool = "caml_test_posix_unlink_rename"
+
+let test_rename_unlink_open env () =
+  let cwd = Eio.Stdenv.cwd env in
+  let a = cwd / "open-a" and b = cwd / "open-b" in
+  with_cleanup ["open-a"; "open-b"] @@ fun () ->
+  let create path = Path.save ~create:(`Exclusive 0o600) path in
+  create a "a";
+  create b "b";
+  let posix = Path.with_open_out ~create:`Never a (fun src ->
+      let fd = Option.get (Eio_unix.Resource.fd_opt src) in
+      let posix = Eio_unix.Fd.use_exn "volume flags" fd posix_unlink_rename in
+      if posix then (
+        Path.with_open_in b @@ fun replaced ->
+        Path.rename a b;
+        Alcotest.(check string) "replaced file" "b" (Eio.Flow.read_all replaced)
+      ) else Path.rename a b;
+      Alcotest.(check string) "renamed file" "a" (Path.load b);
+      Path.unlink b;
+      if posix then create b "c";
+      Eio.Flow.copy_string "x" src;
+      posix
+    )
+  in
+  if not posix then create b "c";
+  Alcotest.(check string) "reused name" "c" (Path.load b)
 
 let test_rename_over_dir env () =
   let cwd = Eio.Stdenv.cwd env in
@@ -946,7 +1050,6 @@ let test_unlink_handle env () =
    | exception Eio.Io _ -> ());
   Alcotest.(check bool) "ordinary directory kept" true (Sys.is_directory "uh-link")
 
-(* Unlike rename, installing reparse data is allowed while a directory is open. *)
 let with_retargeted_subtree env fn =
   let cwd = Eio.Stdenv.cwd env in
   with_cleanup ["rp-inside\\direct"; "rp-outside\\direct"; "rp-inside\\created"; "rp-outside\\created"; "rp-outside\\secret";
@@ -1192,12 +1295,34 @@ let test_trailing_link ~junction env () =
         ) [Path.unlink; Path.rmdir; Path.rmtree]
     ) ["/"; "\\"; "//"; "\\\\"; "/."; "\\."; "/\\"]
 
+let test_nonseekable _env () =
+  let check_pair (r, w) =
+    Switch.run @@ fun sw ->
+    let wrap = Eio_unix.Fd.of_unix ~sw ~close_unix:true in
+    let r = wrap r and w = wrap w in
+    let file_offset = Optint.Int63.zero and bufs = [|Cstruct.create 1|] in
+    let check fn =
+      match fn () with
+      | _ -> Alcotest.fail "file operation succeeded on a stream"
+      | exception Unix.Unix_error (ESPIPE, _, _) -> ()
+    in
+    let module L = Eio_windows.Low_level in
+    check (fun () -> L.lseek r file_offset `Cur);
+    check (fun () -> L.preadv ~file_offset r bufs);
+    check (fun () -> L.pwritev ~file_offset w bufs)
+  in
+  check_pair (Unix.pipe ~cloexec:true ());
+  check_pair (Iocp.pipe ());
+  check_pair (Unix.socketpair ~cloexec:true PF_UNIX SOCK_STREAM 0)
+
 let tests () = [
+  "nonseekable streams", `Quick, test_nonseekable;
   "create-write-read", `Quick, test_create_and_read;
-  "positioned I/O unavailable", `Quick, test_positioned_io_unavailable;
+  "positioned I/O", `Quick, test_positioned_io;
   "absolute-join", `Quick, test_absolute_join;
   "split-join", `Quick, test_split_join;
   "open-access", `Quick, test_open_access;
+  "long-path", `Quick, test_long_path;
   "native", `Quick, test_native;
   "cwd-abs-path", `Quick, test_cwd_no_access_abs;
   "create-exclusive", `Quick, test_exclusive;
@@ -1207,6 +1332,8 @@ let tests () = [
   "append", `Quick, test_append;
   "read-open-out", `Quick, test_read_open_out ~append:false;
   "read-open-out-append", `Quick, test_read_open_out ~append:true;
+  "append-cursors", `Quick, test_append_cursors;
+  "unbuffered-pwrite", `Quick, test_unbuffered_pwrite;
   "mkdir", `Quick, test_mkdir;
   "symlinks", `Quick, test_symlink;
   "unlink", `Quick, test_unlink;
@@ -1230,6 +1357,7 @@ let tests () = [
   "stat-regular-file", `Quick, test_stat_regular_file;
   "stat-symlink", `Quick, test_stat_symlink;
   "rename", `Quick, test_rename;
+  "rename-unlink-open", `Quick, test_rename_unlink_open;
   "rename-over-directory", `Quick, test_rename_over_dir;
   "open-no-follow", `Quick, test_open_no_follow;
   "eio-symlink", `Quick, test_eio_symlink;
@@ -1253,4 +1381,5 @@ let tests () = [
   "subtree-reparse-read", `Quick, test_subtree_reparse_read;
   "subtree-reparse-symlink", `Quick, test_subtree_reparse_symlink;
   "readdir-handle", `Quick, test_readdir_handle;
+  "sandbox open uses one worker", `Quick, test_sandbox_open_worker;
 ]
