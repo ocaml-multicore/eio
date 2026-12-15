@@ -266,13 +266,16 @@ let open_tmpdir ~sw ?(perm = 0o700) ?(prefix = "tmp-") ?(suffix = "")
       try_to_mkdir (retries - 1)
   in
   let path = try_to_mkdir 5 in
-  let tmpdir = open_dir ~sw path in
+  (* Register the directory removal now, so it happens after the close from
+     the [open_subtree] just below. *)
+  if not keep then
+    Switch.on_release sw (fun () -> rmdir path);
+  let tmpdir = open_subtree ~sw path in
   if not keep then
     Switch.on_release sw (fun () ->
       (* Calling rmtree on tmpdir will result in unlinkat failures, so we first
-         clear the directory using the FD and then try to remove the now empty
-         directory by its path. *)
+         clear the directory using the FD and this will allow the previously
+         installed [rmdir] to remove the now empty directory. *)
       let fpaths = read_dir tmpdir |> List.map ((/) tmpdir) in
-      List.iter (rmtree ~missing_ok:true) fpaths;
-      rmdir path);
+      List.iter (rmtree ~missing_ok:true) fpaths);
   tmpdir
