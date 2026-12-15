@@ -134,6 +134,29 @@ let test_split_join env () =
   check "\\\\srv\\share\\x" "\\\\srv\\share\\x";
   check "\\\\?\\C:\\a\\b" "\\\\?\\C:\\a\\b"   (* verbatim: keeps "\\" *)
 
+let test_open_access _env () =
+  let module L = Eio_windows.Low_level in
+  with_stdlib_temp_file "open-access" @@ fun path ->
+  let check flags ~read ~write =
+    write_file path "x";
+    Switch.run @@ fun sw ->
+    let fd = L.openat ~sw path flags L.Flags.Disposition.open_ L.Flags.Create.non_directory in
+    Alcotest.(check bool) "synchronous handle" true (Eio_unix.Fd.is_blocking fd);
+    Eio_unix.Fd.use_exn "open-access" fd @@ fun raw ->
+    let buf = Bytes.create 1 in
+    let allowed op = match op raw buf 0 1 with
+      | 1 -> true
+      | _ -> Alcotest.fail "expected a one-byte transfer"
+      | exception Unix.Unix_error ((EACCES | EBADF), _, _) -> false
+    in
+    Alcotest.(check bool) "read" read (allowed Unix.read);
+    Alcotest.(check bool) "write" write (allowed Unix.write)
+  in
+  check L.Flags.Open.empty ~read:false ~write:false;
+  check L.Flags.Open.rdonly ~read:true ~write:false;
+  check L.Flags.Open.wronly ~read:false ~write:true;
+  check L.Flags.Open.rdwr ~read:true ~write:true
+
 let test_native env () =
   let cwd = Eio.Stdenv.cwd env in
   (* Lexical, so nothing needs to exist. *)
@@ -1174,6 +1197,7 @@ let tests () = [
   "positioned I/O unavailable", `Quick, test_positioned_io_unavailable;
   "absolute-join", `Quick, test_absolute_join;
   "split-join", `Quick, test_split_join;
+  "open-access", `Quick, test_open_access;
   "native", `Quick, test_native;
   "cwd-abs-path", `Quick, test_cwd_no_access_abs;
   "create-exclusive", `Quick, test_exclusive;
