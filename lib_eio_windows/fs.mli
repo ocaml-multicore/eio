@@ -59,7 +59,8 @@
     - Names are case-insensitive.
     - Eio allows open files to be renamed or unlinked and open subtrees to be
       renamed. Other programs may use stricter sharing. On NTFS a directory
-      rename can fail while a file beneath it is open.
+      rename can fail while a file beneath it is open. Without POSIX unlink support,
+      a deleted name can stay reserved until the last handle closes.
     - Unix permissions are mostly ignored, and [chown] is not supported.
     - A link to a directory is itself a directory, so {!Eio.Path.rmdir} also removes one. *)
 

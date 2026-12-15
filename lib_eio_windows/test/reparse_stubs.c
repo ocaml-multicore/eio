@@ -67,3 +67,13 @@ CAMLprim value caml_test_reopen_for_delete(value v_fd)
   Handle_val(fd) = h;
   CAMLreturn(fd);
 }
+
+CAMLprim value caml_test_posix_unlink_rename(value v_fd)
+{
+  DWORD flags;
+  if (!GetVolumeInformationByHandleW(Handle_val(v_fd), NULL, 0, NULL, NULL, &flags, NULL, 0)) {
+    caml_win32_maperr(GetLastError());
+    uerror("GetVolumeInformationByHandleW", Nothing);
+  }
+  return Val_bool((flags & FILE_SUPPORTS_POSIX_UNLINK_RENAME) != 0);
+}

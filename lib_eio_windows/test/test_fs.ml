@@ -598,6 +598,8 @@ let test_rename env () =
   | () -> Alcotest.fail "Expected permission denied"
   | exception Eio.Io (Eio.Fs.E (Permission_denied _), _) -> ()
 
+external posix_unlink_rename : Unix.file_descr -> bool = "caml_test_posix_unlink_rename"
+
 let test_rename_unlink_open env () =
   let cwd = Eio.Stdenv.cwd env in
   let a = cwd / "open-a" and b = cwd / "open-b" in
@@ -605,14 +607,22 @@ let test_rename_unlink_open env () =
   let create path = Path.save ~create:(`Exclusive 0o600) path in
   create a "a";
   create b "b";
-  Path.with_open_out ~create:`Never a @@ fun src ->
-  Path.with_open_in b @@ fun replaced ->
-  Path.rename a b;
-  Alcotest.(check string) "renamed file" "a" (Path.load b);
-  Path.unlink b;
-  create b "c";
-  Eio.Flow.copy_string "x" src;
-  Alcotest.(check string) "replaced file" "b" (Eio.Flow.read_all replaced);
+  let posix = Path.with_open_out ~create:`Never a (fun src ->
+      let fd = Option.get (Eio_unix.Resource.fd_opt src) in
+      let posix = Eio_unix.Fd.use_exn "volume flags" fd posix_unlink_rename in
+      if posix then (
+        Path.with_open_in b @@ fun replaced ->
+        Path.rename a b;
+        Alcotest.(check string) "replaced file" "b" (Eio.Flow.read_all replaced)
+      ) else Path.rename a b;
+      Alcotest.(check string) "renamed file" "a" (Path.load b);
+      Path.unlink b;
+      if posix then create b "c";
+      Eio.Flow.copy_string "x" src;
+      posix
+    )
+  in
+  if not posix then create b "c";
   Alcotest.(check string) "reused name" "c" (Path.load b)
 
 let test_rename_over_dir env () =
