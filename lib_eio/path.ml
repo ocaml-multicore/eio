@@ -247,16 +247,18 @@ let invalid_affix s =
   String.exists (function
     | '/' | '\\' -> true
     | _ -> false) s
-  || String.equal s "."
-  || String.equal s ".."
+
+let prng_key = Domain.DLS.new_key Random.State.make_self_init
 
 let open_tmpdir ~sw ?(perm = 0o700) ?(prefix = "tmp-") ?(suffix = "")
     ?(keep = false) dir =
   if invalid_affix prefix then Fmt.invalid_arg "tmpdir prefix is invalid: %s" prefix;
   if invalid_affix suffix then Fmt.invalid_arg "tmpdir suffix is invalid: %s" suffix;
+  let random_state = Domain.DLS.get prng_key in
   let dir = open_subtree ~sw dir in
   let rec try_to_mkdir retries =
-    let name = Printf.sprintf "%s%08x%s" prefix (Random.bits ()) suffix in
+    let rnd = (Random.State.bits random_state) land 0xFFFFFF in
+    let name = Printf.sprintf "%s%06x%s" prefix rnd suffix in
     let path = dir / name in
     match mkdir ~perm path with
     | () -> path

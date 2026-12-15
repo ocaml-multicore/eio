@@ -309,10 +309,11 @@ val open_tmpdir :
   ?keep:bool ->
   _ t ->
   Fs.dir_ty t
-(** [open_tmpdir ~sw tmp] attempts to create a temporary directory in [tmp]. After a number of retries it may
-    raise {! Eio.Fs.Already_exists}.
+(** [open_tmpdir ~sw tmp] attempts to create a temporary directory in [tmp].
 
-    Additionally, the [prefix] and [suffix] may not container directory separators, [.] or [..].
+    After a number of retries it may raise {! Eio.Fs.Already_exists}.
+
+    Additionally, the [prefix] and [suffix] may not contain directory separators.
 
     @param keep Whether or not to keep the temporary directory after [fn] returns (or raises).
                 Defaults to [false].
