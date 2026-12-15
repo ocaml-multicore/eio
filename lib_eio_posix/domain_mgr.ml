@@ -43,7 +43,7 @@ let run_event_loop fn x =
       | Eio_unix.Private.Get_monotonic_clock -> Some (fun k -> continue k Time.mono_clock)
       | Eio_unix.Private.Tmpdir -> Some (fun k ->
           let fn sw =
-            let path = Unix.getenv "TMPDIR" in
+            let path = Filename.get_temp_dir_name () in
             Eio.Path.open_subtree ~sw Eio.Path.(Fs.fs  / path)
           in
           continue k fn

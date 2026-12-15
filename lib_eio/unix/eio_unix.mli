@@ -76,9 +76,13 @@ val with_tmpdir :
   ?keep:bool ->
   (Eio.Fs.dir_ty Eio.Path.t -> 'a) -> 'a
 (** [with_tmpdir fn] calls {! Eio.Path.open_tmpdir} with the default temporary
-    directory according to your system. On Unix-like systems this will be the
-    value of the [TMPDIR] environment variable. On Windows, it will be the
-    value of the [TEMP] environment variable. *)
+    directory according to your system using {! Filename.get_temp_dir_name}.
+
+    On Unix-like systems this will be the value of the [TMPDIR] environment
+    variable, or ["/tmp"] if [TMPDIR] is unset.
+
+    On Windows, it will return the value from [GetTempPath2] (if available) or
+    [GetTempPath]. *)
 
 val run_in_systhread : ?label:string -> (unit -> 'a) -> 'a
 (** [run_in_systhread fn] runs the function [fn] using a pool of system threads ({! Thread.t}).

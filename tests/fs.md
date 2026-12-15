@@ -2106,7 +2106,8 @@ Affixes are validated.
 - : unit = ()
 ```
 
-Something sensible happens if `TMPDIR` or `TEMP` are not defined.
+Something sensible happens if `TMPDIR` or `TEMP` are not defined. In this case,
+we use a default value.
 
 <!-- $MDX version>=5.5 -->
 ```ocaml
@@ -2114,7 +2115,7 @@ Something sensible happens if `TMPDIR` or `TEMP` are not defined.
   Unix.unsetenv "TEMP";
   Unix.unsetenv "TMPDIR";
   try_with_tmpdir @@ fun _ ->
-  Eio.traceln "No tmpdir?";;
-+Failure("The temporary directory environment variable is unset")
+  Eio.traceln "Tmpdir found.";;
++Tmpdir found.
 - : unit = ()
 ```
