@@ -416,7 +416,11 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   IO_STATUS_BLOCK io_status;
   UNICODE_STRING relative;
   wchar_t *old_path, *new_path;
-  FILE_RENAME_INFO *info;
+  union {
+    FILE_RENAME_INFO info;
+    char bytes[sizeof(FILE_RENAME_INFO) + 32767 * sizeof(wchar_t)];
+  } buffer;
+  FILE_RENAME_INFO *info = &buffer.info;
   size_t name_len, info_size;
   NTSTATUS r;
 
@@ -425,10 +429,24 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   old_dir = Is_some(v_old_fd) ? Handle_val(Some_val(v_old_fd)) : NULL;
   new_dir = Is_some(v_new_fd) ? Handle_val(Some_val(v_new_fd)) : NULL;
 
+  /* Finish all potentially raising conversions before opening the source. */
+  new_path = caml_stat_strdup_to_utf16(String_val(v_new_path));
+  name_len = wcslen(new_path) * sizeof(wchar_t);
+  info_size = sizeof(FILE_RENAME_INFO) + name_len;
+  if (info_size > sizeof(buffer.bytes)) {
+    caml_stat_free(new_path);
+    caml_unix_error(ENAMETOOLONG, "renameat", v_new_path);
+  }
+  info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+  info->RootDirectory = new_dir;
+  info->FileNameLength = (ULONG)name_len;
+  memcpy(info->FileName, new_path, name_len);
+  caml_stat_free(new_path);
+
   old_path = caml_stat_strdup_to_utf16(String_val(v_old_path));
   RtlInitUnicodeString(&relative, old_path);
   InitializeObjectAttributes(&obj_attr, &relative, OBJ_CASE_INSENSITIVE, old_dir, NULL);
-  caml_enter_blocking_section();
+  caml_enter_blocking_section_no_pending();
   r = NtCreateFile(
     &h,
     DELETE | SYNCHRONIZE,
@@ -442,37 +460,22 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
     NULL,
     0
   );
+  BOOL opened = NT_SUCCESS(r);
+  if (opened) {
+    r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformationEx);
+    if (r == STATUS_INVALID_PARAMETER || r == STATUS_INVALID_INFO_CLASS) {
+      /* FAT32 volumes only seem to have the original class afaict */
+      info->Flags = 0;
+      info->ReplaceIfExists = TRUE;
+      r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformation);
+    }
+    CloseHandle(h);
+  }
   caml_leave_blocking_section();
   caml_stat_free(old_path);
   if (!NT_SUCCESS(r)) {
     caml_win32_maperr(RtlNtStatusToDosError(r));
-    uerror("renameat", v_old_path);
-  }
-
-  new_path = caml_stat_strdup_to_utf16(String_val(v_new_path));
-  name_len = wcslen(new_path) * sizeof(wchar_t);
-  info_size = sizeof(FILE_RENAME_INFO) + name_len;
-  info = caml_stat_alloc(info_size);
-  info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
-  info->RootDirectory = new_dir;
-  info->FileNameLength = (ULONG)name_len;
-  memcpy(info->FileName, new_path, name_len);
-  caml_stat_free(new_path);
-
-  caml_enter_blocking_section();
-  r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformationEx);
-  if (r == STATUS_INVALID_PARAMETER || r == STATUS_INVALID_INFO_CLASS) {
-    /* FAT32 volumes only seem to have the original class afaict */
-    info->Flags = 0;
-    info->ReplaceIfExists = TRUE;
-    r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformation);
-  }
-  CloseHandle(h);
-  caml_leave_blocking_section();
-  caml_stat_free(info);
-  if (!NT_SUCCESS(r)) {
-    caml_win32_maperr(RtlNtStatusToDosError(r));
-    uerror("renameat", v_new_path);
+    uerror("renameat", opened ? v_new_path : v_old_path);
   }
 
   CAMLreturn(Val_unit);
