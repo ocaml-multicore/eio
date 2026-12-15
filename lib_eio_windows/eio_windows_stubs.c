@@ -180,35 +180,35 @@ CAMLprim value caml_eio_windows_reparse_point(value v_fd)
 CAMLprim value caml_eio_windows_full_path(value v_path)
 {
   CAMLparam1(v_path);
-  wchar_t path[32768];
+  wchar_t path[UNICODE_STRING_MAX_CHARS + 1];
   caml_unix_check_path(v_path, "full_path");
   wchar_t *input = caml_stat_strdup_to_utf16(String_val(v_path));
-  DWORD len = GetFullPathNameW(input, 32768, path, NULL);
+  DWORD len = GetFullPathNameW(input, ARRAYSIZE(path), path, NULL);
   DWORD err = GetLastError();
   caml_stat_free(input);
   if (len == 0) {
     caml_win32_maperr(err);
     uerror("full_path", v_path);
   }
-  if (len >= 32768) caml_unix_error(ENAMETOOLONG, "full_path", v_path);
+  if (len >= ARRAYSIZE(path)) caml_unix_error(ENAMETOOLONG, "full_path", v_path);
   CAMLreturn(caml_copy_string_of_utf16(path));
 }
 
 CAMLprim value caml_eio_windows_realpath_fd(value v_fd)
 {
   CAMLparam1(v_fd);
-  wchar_t path[32768];
+  wchar_t path[UNICODE_STRING_MAX_CHARS + 1];
   HANDLE h = Handle_val(v_fd);
   DWORD len, err;
   caml_enter_blocking_section();
-  len = GetFinalPathNameByHandleW(h, path, 32768, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  len = GetFinalPathNameByHandleW(h, path, ARRAYSIZE(path), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
   err = GetLastError();
   caml_leave_blocking_section();
   if (len == 0) {
     caml_win32_maperr(err);
     uerror("realpath", Nothing);
   }
-  if (len >= 32768) caml_unix_error(ENAMETOOLONG, "realpath", Nothing);
+  if (len >= ARRAYSIZE(path)) caml_unix_error(ENAMETOOLONG, "realpath", Nothing);
   CAMLreturn(caml_copy_string_of_utf16(path));
 }
 
@@ -418,7 +418,7 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   wchar_t *old_path, *new_path;
   union {
     FILE_RENAME_INFO info;
-    char bytes[sizeof(FILE_RENAME_INFO) + 32767 * sizeof(wchar_t)];
+    char bytes[sizeof(FILE_RENAME_INFO) + UNICODE_STRING_MAX_BYTES];
   } buffer;
   FILE_RENAME_INFO *info = &buffer.info;
   size_t name_len, info_size;
