@@ -217,6 +217,7 @@ since it will be different in each run:
 let run_dgram2 ~e1 addr ~net sw =
   let server_addr = `Udp (addr, 8082) in
   let listening_socket = Eio.Net.datagram_socket ~sw net server_addr in
+  assert (Eio.Net.local_addr_datagram listening_socket = Some server_addr);
   Fiber.both
     (fun () ->
       let buf = Cstruct.create 20 in
@@ -415,6 +416,20 @@ Wrapping a Unix FD as an datagram Eio socket:
        traceln "Got: %S" (Cstruct.to_string buf ~len)
     );;
 +Got: "1234"
+- : unit = ()
+```
+
+The first send assigns a local port to an unbound UDP socket.
+
+```ocaml
+# Eio_main.run @@ fun env ->
+  Switch.run @@ fun sw ->
+  let a = Eio.Net.datagram_socket ~sw env#net `UdpV4 in
+  let b = Eio.Net.datagram_socket ~sw env#net (`Udp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  assert (Eio.Net.local_addr_datagram a = None);
+  let dst = Option.get (Eio.Net.local_addr_datagram b) in
+  Eio.Net.send a ~dst [Cstruct.of_string "hello"];
+  assert (Option.is_some (Eio.Net.local_addr_datagram a));;
 - : unit = ()
 ```
 

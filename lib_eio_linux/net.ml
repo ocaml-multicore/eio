@@ -34,6 +34,8 @@ module Datagram_socket = struct
 
   let fd t = t.fd
 
+  let local_addr t = Eio_unix.Private.datagram_local_addr t.fd
+
   let send t ?dst buf =
     let dst = Option.map Eio_unix.Net.sockaddr_to_unix dst in
     let sent = Low_level.send_msg t.fd ?dst buf in

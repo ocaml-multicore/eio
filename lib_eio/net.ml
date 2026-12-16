@@ -400,6 +400,7 @@ module Pi = struct
     type tag
     include Flow.Pi.SHUTDOWN
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.datagram option
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit
@@ -502,6 +503,10 @@ let getsockopt (Resource.T (t, ops)) opt =
 let listening_addr (type tag) (Resource.T (t, ops) : [> tag listening_socket_ty] r) =
   let module X = (val (Resource.get ops Pi.Listening_socket)) in
   X.listening_addr t
+
+let local_addr_datagram (Resource.T (t, ops)) =
+  let module X = (val (Resource.get ops Pi.Datagram_socket)) in
+  X.local_addr t
 
 let send (Resource.T (t, ops)) ?dst bufs =
   let module X = (val (Resource.get ops Pi.Datagram_socket)) in

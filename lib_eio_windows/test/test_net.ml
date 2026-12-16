@@ -38,9 +38,7 @@ let test_client_server env addr () =
       Alcotest.(check string) "same message" msg client_msg
     )
 
-let udp_addr socket =
-  Eio_unix.Fd.use_exn "getsockname" (Eio_unix.Net.fd socket) Unix.getsockname
-  |> Eio_unix.Net.sockaddr_of_unix_datagram
+let udp_addr socket = Option.get (Eio.Net.local_addr_datagram socket)
 
 let run_dgram addr ~net sw msg =
   let socket () = Eio.Net.datagram_socket ~sw net (`Udp (addr, 0)) in
@@ -63,6 +61,14 @@ let run_dgram addr ~net sw msg =
 let test_udp env addr () =
   Eio.Switch.run @@ fun sw ->
   run_dgram addr ~net:env#net sw "UDP on Windows"
+
+let test_udp_autobind family addr env () =
+  Switch.run @@ fun sw ->
+  let receiver = Eio.Net.datagram_socket ~sw env#net (`Udp (addr, 0)) in
+  let sender = Eio.Net.datagram_socket ~sw env#net family in
+  Alcotest.(check bool) "unbound" true (Eio.Net.local_addr_datagram sender = None);
+  Eio.Net.send sender ~dst:(udp_addr receiver) [Cstruct.of_string "x"];
+  Alcotest.(check bool) "bound after send" true (Option.is_some (Eio.Net.local_addr_datagram sender))
 
 let test_udp_reset ~connected env () =
   Switch.run @@ fun sw ->
@@ -192,6 +198,8 @@ let tests () = [
   "connected UDP reset", `Quick, test_udp_reset ~connected:true;
   "udp-ip4", `Quick, (fun env -> test_udp env Eio.Net.Ipaddr.V4.loopback);
   "udp-ip6", `Quick, (fun env -> test_udp env Eio.Net.Ipaddr.V6.loopback);
+  "udp-ip4 autobind", `Quick, test_udp_autobind `UdpV4 Eio.Net.Ipaddr.V4.loopback;
+  "udp-ip6 autobind", `Quick, test_udp_autobind `UdpV6 Eio.Net.Ipaddr.V6.loopback;
   "fds", `Quick, (fun env -> test_fd env Eio.Net.Ipaddr.V4.loopback);
   "wrap-pipe", `Quick, (fun _ -> test_wrap_socket `Pipe);
   "wrap-socketpair", `Quick, (fun _ -> test_wrap_socket `Socketpair);

@@ -154,6 +154,14 @@ type 'tag ty = [`Network | `Platform of 'tag]
 type 'a t = 'a r
   constraint 'a = [> [> `Generic] ty]
 
+(** {2 Socket addresses} *)
+
+val local_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
+(** [local_addr_datagram sock] returns the local address of [sock], or [None] if unbound.
+    Binding to port zero returns the port chosen by the OS. An unbound
+    [`UdpV4] or [`UdpV6] socket has no local address until its first send
+    or connect. *)
+
 (** {2 Socket options} *)
 
 module Sockopt : sig
@@ -541,6 +549,7 @@ module Pi : sig
     type tag
     include Flow.Pi.SHUTDOWN
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.datagram option
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit
