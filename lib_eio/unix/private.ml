@@ -103,6 +103,14 @@ let local_addr convert fd =
 
 let datagram_local_addr = local_addr Net.sockaddr_of_unix_datagram
 
+let peer_addr convert fd =
+  match Fd.use_exn "peer_addr" fd Unix.getpeername with
+  | addr -> Some (convert addr)
+  | exception Unix.Unix_error (ENOTCONN, _, _) -> None
+  | exception Unix.Unix_error (code, name, arg) -> raise (Err.v code name arg)
+
+let datagram_peer_addr = peer_addr Net.sockaddr_of_unix_datagram
+
 module Sockopt = struct
   (* Keep in sync with [find_sockopt] C function. *)
   type t =

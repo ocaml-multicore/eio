@@ -419,7 +419,7 @@ Wrapping a Unix FD as an datagram Eio socket:
 - : unit = ()
 ```
 
-The first send assigns a local port to an unbound UDP socket.
+A UDP socket has a peer only after it has been connected.
 
 ```ocaml
 # Eio_main.run @@ fun env ->
@@ -429,7 +429,13 @@ The first send assigns a local port to an unbound UDP socket.
   assert (Eio.Net.local_addr_datagram a = None);
   let dst = Option.get (Eio.Net.local_addr_datagram b) in
   Eio.Net.send a ~dst [Cstruct.of_string "hello"];
-  assert (Option.is_some (Eio.Net.local_addr_datagram a));;
+  assert (Option.is_some (Eio.Net.local_addr_datagram a));
+  assert (Eio.Net.peer_addr_datagram a = None);
+  ignore (Eio.Net.recv b (Cstruct.create 5));
+  assert (Eio.Net.peer_addr_datagram b = None);
+  Eio_unix.Fd.use_exn "connect" (Eio_unix.Net.fd a) (fun fd ->
+      Unix.connect fd (Eio_unix.Net.sockaddr_to_unix dst));
+  assert (Eio.Net.peer_addr_datagram a = Some dst);;
 - : unit = ()
 ```
 

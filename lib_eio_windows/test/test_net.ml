@@ -78,8 +78,10 @@ let test_udp_reset ~connected env () =
   let closed = Switch.run (fun sw -> udp_addr (socket sw)) in
   let packet = [Cstruct.of_string "x"] and buf = Cstruct.create 1 in
   Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
+  Alcotest.(check bool) "unconnected" true (Eio.Net.peer_addr_datagram client = None);
   if connected then (
     use client (fun fd -> Unix.connect fd (Eio_unix.Net.sockaddr_to_unix closed));
+    Alcotest.(check bool) "UDP peer" true (Eio.Net.peer_addr_datagram client = Some closed);
     Eio.Net.send client packet;
     match Eio.Net.recv client buf with
     | _ -> Alcotest.fail "expected a reset from the connected peer"

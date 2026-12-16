@@ -162,6 +162,11 @@ val local_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
     [`UdpV4] or [`UdpV6] socket has no local address until its first send
     or connect. *)
 
+val peer_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
+(** [peer_addr_datagram sock] returns the default destination set by connecting
+    [sock], or [None] if unconnected. Sending or receiving a datagram does not
+    set the peer. *)
+
 (** {2 Socket options} *)
 
 module Sockopt : sig
@@ -550,6 +555,7 @@ module Pi : sig
     include Flow.Pi.SHUTDOWN
     include SOCKET with type t := t
     val local_addr : t -> Sockaddr.datagram option
+    val peer_addr : t -> Sockaddr.datagram option
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit

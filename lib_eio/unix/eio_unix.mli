@@ -174,6 +174,7 @@ module Private : sig
 
   val getaddrinfo : service:string -> string -> Eio.Net.Sockaddr.t list
   val datagram_local_addr : Fd.t -> Eio.Net.Sockaddr.datagram option
+  val datagram_peer_addr : Fd.t -> Eio.Net.Sockaddr.datagram option
 
   val setsockopt : Fd.t -> 'a Eio.Net.Sockopt.t -> 'a -> unit
   val getsockopt : Fd.t -> 'a Eio.Net.Sockopt.t -> 'a
