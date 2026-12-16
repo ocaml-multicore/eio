@@ -85,6 +85,8 @@ module Impl = struct
 
   let close = Eio_unix.Fd.close
 
+  let local_addr = Eio_unix.Private.stream_local_addr
+  let peer_addr = Eio_unix.Private.stream_peer_addr
   let setsockopt t opt v = Eio_unix.Private.setsockopt t opt v
   let getsockopt t opt = Eio_unix.Private.getsockopt t opt
 end

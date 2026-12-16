@@ -106,7 +106,8 @@ let test_fd env addr () =
          (Eio_unix.Resource.fd_opt flow <> None)
       )
       (fun () ->
-         let flow, _addr = Eio.Net.accept ~sw server in
+         let flow, peer = Eio.Net.accept ~sw server in
+         Alcotest.(check bool) "TCP peer" true (Eio.Net.peer_addr_stream flow = Some peer);
          (Eio_unix.Resource.fd_opt flow <> None)
       )
   in

@@ -387,14 +387,21 @@ module Pi = struct
     include Flow.Pi.SOURCE with type t := t
     include Flow.Pi.SINK with type t := t
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.stream option
+    val peer_addr : t -> Sockaddr.stream option
     val close : t -> unit
   end
 
+  type (_, _, _) Resource.pi +=
+    | Stream_socket : ('t, (module STREAM_SOCKET with type t = 't), [> _ stream_socket_ty]) Resource.pi
+
   let stream_socket (type t tag) (module X : STREAM_SOCKET with type t = t and type tag = tag) =
     Resource.handler @@
-    H (Resource.Close, X.close) ::
-    H (Socket, (module X)) ::
-    Resource.bindings (Flow.Pi.two_way (module X))
+    Resource.bindings (Flow.Pi.two_way (module X)) @ [
+      H (Socket, (module X));
+      H (Stream_socket, (module X));
+      H (Resource.Close, X.close)
+    ]
 
   module type DATAGRAM_SOCKET = sig
     type tag
@@ -504,6 +511,14 @@ let getsockopt (Resource.T (t, ops)) opt =
 let listening_addr (type tag) (Resource.T (t, ops) : [> tag listening_socket_ty] r) =
   let module X = (val (Resource.get ops Pi.Listening_socket)) in
   X.listening_addr t
+
+let local_addr_stream (Resource.T (t, ops)) =
+  let module X = (val (Resource.get ops Pi.Stream_socket)) in
+  X.local_addr t
+
+let peer_addr_stream (Resource.T (t, ops)) =
+  let module X = (val (Resource.get ops Pi.Stream_socket)) in
+  X.peer_addr t
 
 let local_addr_datagram (Resource.T (t, ops)) =
   let module X = (val (Resource.get ops Pi.Datagram_socket)) in

@@ -131,6 +131,8 @@ module Impl = struct
   let sync = Low_level.fsync
   let truncate = Low_level.ftruncate
 
+  let local_addr = Eio_unix.Private.stream_local_addr
+  let peer_addr = Eio_unix.Private.stream_peer_addr
   let setsockopt = Low_level.setsockopt
   let getsockopt = Low_level.getsockopt
 end

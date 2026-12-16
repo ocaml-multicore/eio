@@ -101,6 +101,7 @@ let local_addr convert fd =
   | exception Unix.Unix_error (EINVAL, _, _) when Sys.win32 -> None
   | exception Unix.Unix_error (code, name, arg) -> raise (Err.v code name arg)
 
+let stream_local_addr = local_addr Net.sockaddr_of_unix_stream
 let datagram_local_addr = local_addr Net.sockaddr_of_unix_datagram
 
 let peer_addr convert fd =
@@ -109,6 +110,7 @@ let peer_addr convert fd =
   | exception Unix.Unix_error (ENOTCONN, _, _) -> None
   | exception Unix.Unix_error (code, name, arg) -> raise (Err.v code name arg)
 
+let stream_peer_addr = peer_addr Net.sockaddr_of_unix_stream
 let datagram_peer_addr = peer_addr Net.sockaddr_of_unix_datagram
 
 module Sockopt = struct

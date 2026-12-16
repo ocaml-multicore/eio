@@ -156,6 +156,13 @@ type 'a t = 'a r
 
 (** {2 Socket addresses} *)
 
+val local_addr_stream : _ stream_socket -> Sockaddr.stream option
+(** [local_addr_stream sock] returns the local address of [sock], or [None] if unbound. *)
+
+val peer_addr_stream : _ stream_socket -> Sockaddr.stream option
+(** [peer_addr_stream sock] returns the address of the connected peer, or [None]
+    if the socket is unconnected. *)
+
 val local_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
 (** [local_addr_datagram sock] returns the local address of [sock], or [None] if unbound.
     Binding to port zero returns the port chosen by the OS. An unbound
@@ -543,6 +550,8 @@ module Pi : sig
     include Flow.Pi.SOURCE with type t := t
     include Flow.Pi.SINK with type t := t
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.stream option
+    val peer_addr : t -> Sockaddr.stream option
     val close : t -> unit
   end
 

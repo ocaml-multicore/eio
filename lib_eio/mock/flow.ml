@@ -12,6 +12,8 @@ module Mock_flow = struct
 
   type t = {
     label : string;
+    local_addr : Eio.Net.Sockaddr.stream option;
+    peer_addr : Eio.Net.Sockaddr.stream option;
     pp : string Fmt.t;
     on_close : (unit -> unit) Queue.t;
     on_read : string Handler.t;
@@ -73,6 +75,8 @@ module Mock_flow = struct
     done;
     traceln "%s: closed" t.label
 
+  let local_addr t = t.local_addr
+  let peer_addr t = t.peer_addr
   let setsockopt t opt v = Sockopt.setsockopt t.label opt v
   let getsockopt t opt = Sockopt.getsockopt t.label opt
 
@@ -80,6 +84,8 @@ module Mock_flow = struct
     {
       pp;
       label;
+      local_addr = None;
+      peer_addr = None;
       on_close = Queue.create ();
       on_read = Handler.make (`Raise End_of_file);
       on_copy_bytes = Handler.make (`Return 4096);
@@ -108,6 +114,13 @@ let handler = Eio.Resource.handler (
 
 let make ?pp label : t =
   Eio.Resource.T (Mock_flow.make ?pp label, handler)
+
+let with_addresses ~local_addr ~peer_addr (Eio.Resource.T (t, ops) as flow) =
+  match Eio.Resource.get_opt ops Type with
+  | None -> flow
+  | Some raw ->
+    let t = { (raw t) with local_addr; peer_addr = Some peer_addr } in
+    (Eio.Resource.T (t, handler) :> [`Generic] Eio.Net.stream_socket_ty r)
 
 let trace_reads label src =
   let Eio.Resource.T (t, ops) = src in

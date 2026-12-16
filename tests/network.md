@@ -445,13 +445,14 @@ On success, we close the connection immediately:
 
 ```ocaml
 # Eio_mock.Backend.run @@ fun () ->
-  let socket = Eio_mock.Net.listening_socket "tcp/80" in
+  let socket = Eio_mock.Net.listening_socket ~listening_addr:addr "tcp/80" in
   let flow = Eio_mock.Flow.make "connection" in
   let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 1234) in
   Eio_mock.Net.on_accept socket [`Return (flow, addr)];
   Switch.run @@ fun sw ->
-  Eio.Net.accept_fork ~sw ~on_error:raise socket
-    (fun _flow _addr -> ());
+  Eio.Net.accept_fork ~sw ~on_error:raise socket (fun flow peer ->
+    assert (Eio.Net.local_addr_stream flow = Some (Eio.Net.listening_addr socket));
+    assert (Eio.Net.peer_addr_stream flow = Some peer));
   traceln "Mock connection should have been closed by now";;
 +tcp/80: accepted connection from tcp:127.0.0.1:1234
 +connection: closed
@@ -685,7 +686,10 @@ Binding a source address and setting options before connecting.
           (SO_KEEPALIVE, true);
         ]
   in
-  let _ = Eio.Net.accept ~sw server in
+  let accepted, peer = Eio.Net.accept ~sw server in
+  assert (Eio.Net.local_addr_stream client = Some peer);
+  assert (Eio.Net.peer_addr_stream accepted = Some peer);
+  assert (Eio.Net.peer_addr_stream client = Some (Eio.Net.listening_addr server));
   traceln "keepalive=%b" (Eio.Net.getsockopt client Eio.Net.Sockopt.SO_KEEPALIVE);;
 +keepalive=true
 - : unit = ()
@@ -698,15 +702,17 @@ The mock backend also traces the options in the order they are applied:
   Switch.run @@ fun sw ->
   let net = Eio_mock.Net.make "mock-net" in
   Eio_mock.Net.on_connect net [`Return (Eio_mock.Flow.make "flow")];
-  let _ =
-    Eio.Net.connect ~sw net addr
-      ~bind_to:(`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  let bind_to = `Tcp (Eio.Net.Ipaddr.V4.loopback, 4321) in
+  let client =
+    Eio.Net.connect ~sw net addr ~bind_to
       ~options:Eio.Net.Sockopt.[
           (SO_REUSEADDR, true);
           (SO_KEEPALIVE, true);
         ]
-  in ();;
-+mock-net: connect to tcp:127.0.0.1:8081 (bind to tcp:127.0.0.1:0)
+  in
+  assert (Eio.Net.local_addr_stream client = Some bind_to);
+  assert (Eio.Net.peer_addr_stream client = Some addr);;
++mock-net: connect to tcp:127.0.0.1:8081 (bind to tcp:127.0.0.1:4321)
 +flow: setsockopt SO_REUSEADDR = true
 +flow: setsockopt SO_KEEPALIVE = true
 +flow: closed
