@@ -379,6 +379,8 @@ module Pi = struct
   end
 
   type (_, _, _) Resource.pi +=
+    | Local_addr : ('t, 't -> Sockaddr.t option, [> `Socket]) Resource.pi
+    | Peer_addr : ('t, 't -> Sockaddr.t option, [> `Socket]) Resource.pi
     | Socket : ('t, (module SOCKET with type t = 't), [> `Socket]) Resource.pi
 
   module type STREAM_SOCKET = sig
@@ -400,6 +402,8 @@ module Pi = struct
     Resource.bindings (Flow.Pi.two_way (module X)) @ [
       H (Socket, (module X));
       H (Stream_socket, (module X));
+      H (Local_addr, (X.local_addr :> t -> Sockaddr.t option));
+      H (Peer_addr, (X.peer_addr :> t -> Sockaddr.t option));
       H (Resource.Close, X.close)
     ]
 
@@ -422,6 +426,8 @@ module Pi = struct
     Resource.bindings (Flow.Pi.shutdown (module X)) @ [
       H (Socket, (module X));
       H (Datagram_socket, (module X));
+      H (Local_addr, (X.local_addr :> t -> Sockaddr.t option));
+      H (Peer_addr, (X.peer_addr :> t -> Sockaddr.t option));
       H (Resource.Close, X.close)
     ]
 
@@ -441,7 +447,9 @@ module Pi = struct
     Resource.handler [
       H (Resource.Close, X.close);
       H (Socket, (module X));
-      H (Listening_socket, (module X))
+      H (Listening_socket, (module X));
+      H (Local_addr, (fun t -> Some (X.listening_addr t :> Sockaddr.t)));
+      H (Peer_addr, (fun _ -> None));
     ]
 
   module type NETWORK = sig
@@ -511,6 +519,9 @@ let getsockopt (Resource.T (t, ops)) opt =
 let listening_addr (type tag) (Resource.T (t, ops) : [> tag listening_socket_ty] r) =
   let module X = (val (Resource.get ops Pi.Listening_socket)) in
   X.listening_addr t
+
+let local_addr (Resource.T (t, ops)) = Resource.get ops Pi.Local_addr t
+let peer_addr (Resource.T (t, ops)) = Resource.get ops Pi.Peer_addr t
 
 let local_addr_stream (Resource.T (t, ops)) =
   let module X = (val (Resource.get ops Pi.Stream_socket)) in

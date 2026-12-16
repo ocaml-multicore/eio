@@ -428,14 +428,16 @@ A UDP socket has a peer only after it has been connected.
   let b = Eio.Net.datagram_socket ~sw env#net (`Udp (Eio.Net.Ipaddr.V4.loopback, 0)) in
   assert (Eio.Net.local_addr_datagram a = None);
   let dst = Option.get (Eio.Net.local_addr_datagram b) in
+  assert (Eio.Net.local_addr b = Some (dst :> Eio.Net.Sockaddr.t));
   Eio.Net.send a ~dst [Cstruct.of_string "hello"];
-  assert (Option.is_some (Eio.Net.local_addr_datagram a));
+  assert (Option.is_some (Eio.Net.local_addr a));
   assert (Eio.Net.peer_addr_datagram a = None);
   ignore (Eio.Net.recv b (Cstruct.create 5));
   assert (Eio.Net.peer_addr_datagram b = None);
   Eio_unix.Fd.use_exn "connect" (Eio_unix.Net.fd a) (fun fd ->
       Unix.connect fd (Eio_unix.Net.sockaddr_to_unix dst));
-  assert (Eio.Net.peer_addr_datagram a = Some dst);;
+  assert (Eio.Net.peer_addr_datagram a = Some dst);
+  assert (Eio.Net.peer_addr a = Some (dst :> Eio.Net.Sockaddr.t));;
 - : unit = ()
 ```
 
@@ -687,6 +689,8 @@ Binding a source address and setting options before connecting.
         ]
   in
   let accepted, peer = Eio.Net.accept ~sw server in
+  assert (Eio.Net.peer_addr server = None);
+  assert (Eio.Net.peer_addr client = Eio.Net.local_addr server);
   assert (Eio.Net.local_addr_stream client = Some peer);
   assert (Eio.Net.peer_addr_stream accepted = Some peer);
   assert (Eio.Net.peer_addr_stream client = Some (Eio.Net.listening_addr server));

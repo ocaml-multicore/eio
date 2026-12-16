@@ -68,7 +68,7 @@ let test_udp_autobind family addr env () =
   let sender = Eio.Net.datagram_socket ~sw env#net family in
   Alcotest.(check bool) "unbound" true (Eio.Net.local_addr_datagram sender = None);
   Eio.Net.send sender ~dst:(udp_addr receiver) [Cstruct.of_string "x"];
-  Alcotest.(check bool) "bound after send" true (Option.is_some (Eio.Net.local_addr_datagram sender))
+  Alcotest.(check bool) "bound after send" true (Option.is_some (Eio.Net.local_addr sender))
 
 let test_udp_reset ~connected env () =
   Switch.run @@ fun sw ->
