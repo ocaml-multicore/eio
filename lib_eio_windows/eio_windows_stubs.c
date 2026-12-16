@@ -62,6 +62,7 @@ CAMLprim value caml_eio_windows_readv(value v_fd, value v_bufs)
 CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_open_link, value v_pathname, value v_desired_access, value v_create_disposition, value v_create_options)
 {
   CAMLparam2(v_dirfd, v_pathname);
+  CAMLlocal1(result);
   HANDLE h, dir;
   OBJECT_ATTRIBUTES obj_attr;
   IO_STATUS_BLOCK io_status;
@@ -70,6 +71,7 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
   NTSTATUS r;
 
   caml_unix_check_path(v_pathname, "openat");
+  result = caml_win32_alloc_handle(INVALID_HANDLE_VALUE);
   pathname = caml_stat_strdup_to_utf16(String_val(v_pathname));
   RtlInitUnicodeString(&relative, pathname);
 
@@ -111,7 +113,8 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
     uerror("openat", v_pathname);
   }
 
-  CAMLreturn(caml_win32_alloc_handle(h));
+  Handle_val(result) = h;
+  CAMLreturn(result);
 }
 
 value caml_eio_windows_openat_bytes(value* values, int argc) {
@@ -177,35 +180,35 @@ CAMLprim value caml_eio_windows_reparse_point(value v_fd)
 CAMLprim value caml_eio_windows_full_path(value v_path)
 {
   CAMLparam1(v_path);
-  wchar_t path[32768];
+  wchar_t path[UNICODE_STRING_MAX_CHARS + 1];
   caml_unix_check_path(v_path, "full_path");
   wchar_t *input = caml_stat_strdup_to_utf16(String_val(v_path));
-  DWORD len = GetFullPathNameW(input, 32768, path, NULL);
+  DWORD len = GetFullPathNameW(input, ARRAYSIZE(path), path, NULL);
   DWORD err = GetLastError();
   caml_stat_free(input);
   if (len == 0) {
     caml_win32_maperr(err);
     uerror("full_path", v_path);
   }
-  if (len >= 32768) caml_unix_error(ENAMETOOLONG, "full_path", v_path);
+  if (len >= ARRAYSIZE(path)) caml_unix_error(ENAMETOOLONG, "full_path", v_path);
   CAMLreturn(caml_copy_string_of_utf16(path));
 }
 
 CAMLprim value caml_eio_windows_realpath_fd(value v_fd)
 {
   CAMLparam1(v_fd);
-  wchar_t path[32768];
+  wchar_t path[UNICODE_STRING_MAX_CHARS + 1];
   HANDLE h = Handle_val(v_fd);
   DWORD len, err;
   caml_enter_blocking_section();
-  len = GetFinalPathNameByHandleW(h, path, 32768, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  len = GetFinalPathNameByHandleW(h, path, ARRAYSIZE(path), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
   err = GetLastError();
   caml_leave_blocking_section();
   if (len == 0) {
     caml_win32_maperr(err);
     uerror("realpath", Nothing);
   }
-  if (len >= 32768) caml_unix_error(ENAMETOOLONG, "realpath", Nothing);
+  if (len >= ARRAYSIZE(path)) caml_unix_error(ENAMETOOLONG, "realpath", Nothing);
   CAMLreturn(caml_copy_string_of_utf16(path));
 }
 
@@ -413,7 +416,11 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   IO_STATUS_BLOCK io_status;
   UNICODE_STRING relative;
   wchar_t *old_path, *new_path;
-  FILE_RENAME_INFO *info;
+  union {
+    FILE_RENAME_INFO info;
+    char bytes[sizeof(FILE_RENAME_INFO) + UNICODE_STRING_MAX_BYTES];
+  } buffer;
+  FILE_RENAME_INFO *info = &buffer.info;
   size_t name_len, info_size;
   NTSTATUS r;
 
@@ -422,10 +429,24 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
   old_dir = Is_some(v_old_fd) ? Handle_val(Some_val(v_old_fd)) : NULL;
   new_dir = Is_some(v_new_fd) ? Handle_val(Some_val(v_new_fd)) : NULL;
 
+  /* Finish all potentially raising conversions before opening the source. */
+  new_path = caml_stat_strdup_to_utf16(String_val(v_new_path));
+  name_len = wcslen(new_path) * sizeof(wchar_t);
+  info_size = sizeof(FILE_RENAME_INFO) + name_len;
+  if (info_size > sizeof(buffer.bytes)) {
+    caml_stat_free(new_path);
+    caml_unix_error(ENAMETOOLONG, "renameat", v_new_path);
+  }
+  info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+  info->RootDirectory = new_dir;
+  info->FileNameLength = (ULONG)name_len;
+  memcpy(info->FileName, new_path, name_len);
+  caml_stat_free(new_path);
+
   old_path = caml_stat_strdup_to_utf16(String_val(v_old_path));
   RtlInitUnicodeString(&relative, old_path);
   InitializeObjectAttributes(&obj_attr, &relative, OBJ_CASE_INSENSITIVE, old_dir, NULL);
-  caml_enter_blocking_section();
+  caml_enter_blocking_section_no_pending();
   r = NtCreateFile(
     &h,
     DELETE | SYNCHRONIZE,
@@ -439,37 +460,22 @@ CAMLprim value caml_eio_windows_renameat(value v_old_fd, value v_old_path, value
     NULL,
     0
   );
+  BOOL opened = NT_SUCCESS(r);
+  if (opened) {
+    r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformationEx);
+    if (r == STATUS_INVALID_PARAMETER || r == STATUS_INVALID_INFO_CLASS) {
+      /* FAT32 volumes only seem to have the original class afaict */
+      info->Flags = 0;
+      info->ReplaceIfExists = TRUE;
+      r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformation);
+    }
+    CloseHandle(h);
+  }
   caml_leave_blocking_section();
   caml_stat_free(old_path);
   if (!NT_SUCCESS(r)) {
     caml_win32_maperr(RtlNtStatusToDosError(r));
-    uerror("renameat", v_old_path);
-  }
-
-  new_path = caml_stat_strdup_to_utf16(String_val(v_new_path));
-  name_len = wcslen(new_path) * sizeof(wchar_t);
-  info_size = sizeof(FILE_RENAME_INFO) + name_len;
-  info = caml_stat_alloc(info_size);
-  info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
-  info->RootDirectory = new_dir;
-  info->FileNameLength = (ULONG)name_len;
-  memcpy(info->FileName, new_path, name_len);
-  caml_stat_free(new_path);
-
-  caml_enter_blocking_section();
-  r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformationEx);
-  if (r == STATUS_INVALID_PARAMETER || r == STATUS_INVALID_INFO_CLASS) {
-    /* FAT32 volumes only seem to have the original class afaict */
-    info->Flags = 0;
-    info->ReplaceIfExists = TRUE;
-    r = NtSetInformationFile(h, &io_status, info, (ULONG)info_size, FileRenameInformation);
-  }
-  CloseHandle(h);
-  caml_leave_blocking_section();
-  caml_stat_free(info);
-  if (!NT_SUCCESS(r)) {
-    caml_win32_maperr(RtlNtStatusToDosError(r));
-    uerror("renameat", v_new_path);
+    uerror("renameat", opened ? v_new_path : v_old_path);
   }
 
   CAMLreturn(Val_unit);
