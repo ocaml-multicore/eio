@@ -374,13 +374,14 @@ type 'a t = 'a r
 module Pi = struct
   module type SOCKET = sig
     type t
+    type addr = private [< Sockaddr.t]
     val setsockopt : t -> 'a Sockopt.t -> 'a -> unit
     val getsockopt : t -> 'a Sockopt.t -> 'a
+    val local_addr : t -> addr option
+    val peer_addr : t -> addr option
   end
 
   type (_, _, _) Resource.pi +=
-    | Local_addr : ('t, 't -> Sockaddr.t option, [> `Socket]) Resource.pi
-    | Peer_addr : ('t, 't -> Sockaddr.t option, [> `Socket]) Resource.pi
     | Socket : ('t, (module SOCKET with type t = 't), [> `Socket]) Resource.pi
 
   module type STREAM_SOCKET = sig
@@ -388,9 +389,7 @@ module Pi = struct
     include Flow.Pi.SHUTDOWN
     include Flow.Pi.SOURCE with type t := t
     include Flow.Pi.SINK with type t := t
-    include SOCKET with type t := t
-    val local_addr : t -> Sockaddr.stream option
-    val peer_addr : t -> Sockaddr.stream option
+    include SOCKET with type t := t and type addr := Sockaddr.stream
     val close : t -> unit
   end
 
@@ -398,21 +397,18 @@ module Pi = struct
     | Stream_socket : ('t, (module STREAM_SOCKET with type t = 't), [> _ stream_socket_ty]) Resource.pi
 
   let stream_socket (type t tag) (module X : STREAM_SOCKET with type t = t and type tag = tag) =
+    let module X = struct include X type addr = Sockaddr.stream end in
     Resource.handler @@
     Resource.bindings (Flow.Pi.two_way (module X)) @ [
       H (Socket, (module X));
       H (Stream_socket, (module X));
-      H (Local_addr, (X.local_addr :> t -> Sockaddr.t option));
-      H (Peer_addr, (X.peer_addr :> t -> Sockaddr.t option));
       H (Resource.Close, X.close)
     ]
 
   module type DATAGRAM_SOCKET = sig
     type tag
     include Flow.Pi.SHUTDOWN
-    include SOCKET with type t := t
-    val local_addr : t -> Sockaddr.datagram option
-    val peer_addr : t -> Sockaddr.datagram option
+    include SOCKET with type t := t and type addr := Sockaddr.datagram
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit
@@ -422,19 +418,19 @@ module Pi = struct
     | Datagram_socket : ('t, (module DATAGRAM_SOCKET with type t = 't), [> _ datagram_socket_ty]) Resource.pi
 
   let datagram_socket (type t tag) (module X : DATAGRAM_SOCKET with type t = t and type tag = tag) =
+    let module X = struct include X type addr = Sockaddr.datagram end in
     Resource.handler @@
     Resource.bindings (Flow.Pi.shutdown (module X)) @ [
       H (Socket, (module X));
       H (Datagram_socket, (module X));
-      H (Local_addr, (X.local_addr :> t -> Sockaddr.t option));
-      H (Peer_addr, (X.peer_addr :> t -> Sockaddr.t option));
       H (Resource.Close, X.close)
     ]
 
   module type LISTENING_SOCKET = sig
     type t
     type tag
-    include SOCKET with type t := t
+    val setsockopt : t -> 'a Sockopt.t -> 'a -> unit
+    val getsockopt : t -> 'a Sockopt.t -> 'a
     val accept : t -> sw:Switch.t -> tag stream_socket_ty r * Sockaddr.stream
     val close : t -> unit
     val listening_addr : t -> Sockaddr.stream
@@ -444,12 +440,16 @@ module Pi = struct
     | Listening_socket : ('t, (module LISTENING_SOCKET with type t = 't and type tag = 'tag), [> 'tag listening_socket_ty]) Resource.pi
 
   let listening_socket (type t tag) (module X : LISTENING_SOCKET with type t = t and type tag = tag) =
+    let module X = struct
+      include X
+      type addr = Sockaddr.stream
+      let local_addr t = Some (listening_addr t :> addr)
+      let peer_addr t = None
+    end in
     Resource.handler [
       H (Resource.Close, X.close);
       H (Socket, (module X));
       H (Listening_socket, (module X));
-      H (Local_addr, (fun t -> Some (X.listening_addr t :> Sockaddr.t)));
-      H (Peer_addr, (fun _ -> None));
     ]
 
   module type NETWORK = sig
@@ -520,8 +520,13 @@ let listening_addr (type tag) (Resource.T (t, ops) : [> tag listening_socket_ty]
   let module X = (val (Resource.get ops Pi.Listening_socket)) in
   X.listening_addr t
 
-let local_addr (Resource.T (t, ops)) = Resource.get ops Pi.Local_addr t
-let peer_addr (Resource.T (t, ops)) = Resource.get ops Pi.Peer_addr t
+let local_addr (Resource.T (t, ops)) =
+  let module X = (val (Resource.get ops Pi.Socket)) in
+  (X.local_addr t :> Sockaddr.t option)
+
+let peer_addr (Resource.T (t, ops)) =
+  let module X = (val (Resource.get ops Pi.Socket)) in
+  (X.peer_addr t :> Sockaddr.t option)
 
 let local_addr_stream (Resource.T (t, ops)) =
   let module X = (val (Resource.get ops Pi.Stream_socket)) in
