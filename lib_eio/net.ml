@@ -374,22 +374,26 @@ type 'a t = 'a r
 module Pi = struct
   module type SOCKET = sig
     type t
-    type addr = private [< Sockaddr.t]
     val setsockopt : t -> 'a Sockopt.t -> 'a -> unit
     val getsockopt : t -> 'a Sockopt.t -> 'a
+  end
+
+  module type SOCKET_WITH_ADDR = sig
+    include SOCKET
+    type addr = private [< Sockaddr.t]
     val local_addr : t -> addr option
     val peer_addr : t -> addr option
   end
 
   type (_, _, _) Resource.pi +=
-    | Socket : ('t, (module SOCKET with type t = 't), [> `Socket]) Resource.pi
+    | Socket : ('t, (module SOCKET_WITH_ADDR with type t = 't), [> `Socket]) Resource.pi
 
   module type STREAM_SOCKET = sig
     type tag
     include Flow.Pi.SHUTDOWN
     include Flow.Pi.SOURCE with type t := t
     include Flow.Pi.SINK with type t := t
-    include SOCKET with type t := t and type addr := Sockaddr.stream
+    include SOCKET_WITH_ADDR with type t := t and type addr := Sockaddr.stream
     val close : t -> unit
   end
 
@@ -408,7 +412,7 @@ module Pi = struct
   module type DATAGRAM_SOCKET = sig
     type tag
     include Flow.Pi.SHUTDOWN
-    include SOCKET with type t := t and type addr := Sockaddr.datagram
+    include SOCKET_WITH_ADDR with type t := t and type addr := Sockaddr.datagram
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit
@@ -429,8 +433,7 @@ module Pi = struct
   module type LISTENING_SOCKET = sig
     type t
     type tag
-    val setsockopt : t -> 'a Sockopt.t -> 'a -> unit
-    val getsockopt : t -> 'a Sockopt.t -> 'a
+    include SOCKET with type t := t
     val accept : t -> sw:Switch.t -> tag stream_socket_ty r * Sockaddr.stream
     val close : t -> unit
     val listening_addr : t -> Sockaddr.stream
@@ -443,8 +446,8 @@ module Pi = struct
     let module X = struct
       include X
       type addr = Sockaddr.stream
-      let local_addr t = Some (listening_addr t :> addr)
-      let peer_addr t = None
+      let local_addr t = Some (listening_addr t)
+      let peer_addr _ = None
     end in
     Resource.handler [
       H (Resource.Close, X.close);
