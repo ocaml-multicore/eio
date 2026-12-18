@@ -315,7 +315,7 @@ val open_tmpdir :
 
     Additionally, the [prefix] and [suffix] may not contain directory separators.
 
-    @param keep Whether or not to keep the temporary directory after [fn] returns (or raises).
+    @param keep Whether or not to keep the temporary directory after [sw] closes.
                 Defaults to [false].
     @param perm The permissions to make the directory with. Defaults to [0o700].
     @param prefix A prefix to use as part of the temporary directory's name. Defaults to ["tmp-"].
