@@ -88,24 +88,15 @@ CAMLprim value caml_eio_windows_openat(value v_dirfd, value v_beneath, value v_o
   /* Keep parent handles opened for directory operations pinned during lookup. */
   ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE;
   if (Int_val(v_create_options) & FILE_NON_DIRECTORY_FILE) share |= FILE_SHARE_DELETE;
-  r = NtCreateFile(
-    &h,
-    Int_val(v_desired_access) | FILE_READ_ATTRIBUTES,
-    &obj_attr,
-    &io_status,
-    0, // Allocation size
-    FILE_ATTRIBUTE_NORMAL, // TODO: Could check flags to see if we can do READONLY here a la OCaml
-    share,
-    Int_val(v_create_disposition),
-    (
-       FILE_SYNCHRONOUS_IO_NONALERT
-      | FILE_OPEN_FOR_BACKUP_INTENT
-      | Int_val(v_create_options)
-      | (Bool_val(v_open_link) ? FILE_OPEN_REPARSE_POINT : 0)),
-    NULL, // Extended attribute buffer
-    0     // Extended attribute buffer length
-  );
+  ACCESS_MASK access = Int_val(v_desired_access) | FILE_READ_ATTRIBUTES;
+  ULONG disposition = Int_val(v_create_disposition);
+  ULONG options = FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT
+    | Int_val(v_create_options) | (Bool_val(v_open_link) ? FILE_OPEN_REPARSE_POINT : 0);
 
+  caml_enter_blocking_section_no_pending();
+  r = NtCreateFile(&h, access, &obj_attr, &io_status, NULL, FILE_ATTRIBUTE_NORMAL,
+                   share, disposition, options, NULL, 0);
+  caml_leave_blocking_section();
   caml_stat_free(pathname);
 
   if (!NT_SUCCESS(r)) {
@@ -307,7 +298,7 @@ CAMLprim value caml_eio_windows_symlinkat(value v_dir, value v_path, value v_to_
   InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, dir, NULL);
   ULONG options = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT |
     (Bool_val(v_to_dir) ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
-  caml_enter_blocking_section();
+  caml_enter_blocking_section_no_pending();
   if (acquire && release) acquire(&privilege, 1, 0, &privilege_state);
   status = NtCreateFile(&h, SYNCHRONIZE | FILE_WRITE_ATTRIBUTES | DELETE, &attr, &io,
                   NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_CREATE, options, NULL, 0);
@@ -357,7 +348,10 @@ CAMLprim value caml_eio_windows_unlinkat(value v_dirfd, value v_pathname, value 
 
   /* Ordinary files and rmdir need only DELETE access. Only directory links
      need an attribute query, to distinguish them from ordinary directories. */
+  BOOL is_dir = Bool_val(v_dir);
   BOOL check_link = FALSE;
+  DWORD err = 0;
+  caml_enter_blocking_section_no_pending();
 retry_open:
   r = NtCreateFile(
     &h,
@@ -368,26 +362,23 @@ retry_open:
     FILE_ATTRIBUTE_NORMAL, // TODO: Could check flags to see if we can do READONLY here a la OCaml
     FILE_SHARE_READ | FILE_SHARE_DELETE | (check_link ? 0 : FILE_SHARE_WRITE),
     FILE_OPEN,
-    (((Bool_val(v_dir) || check_link) ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) | FILE_SYNCHRONOUS_IO_NONALERT
+    (((is_dir || check_link) ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) | FILE_SYNCHRONOUS_IO_NONALERT
      | FILE_OPEN_REPARSE_POINT),
     NULL, // Extended attribute buffer
     0     // Extended attribute buffer length
   );
 
-  if (r == STATUS_FILE_IS_A_DIRECTORY && !Bool_val(v_dir) && !check_link) {
+  if (r == STATUS_FILE_IS_A_DIRECTORY && !is_dir && !check_link) {
     check_link = TRUE;
     goto retry_open;
   }
 
-  caml_stat_free(pathname);
-
   if (!NT_SUCCESS(r)) {
-    caml_win32_maperr(RtlNtStatusToDosError(r));
-    uerror("unlinkat", v_pathname);
+    err = RtlNtStatusToDosError(r);
+    goto done;
   }
 
   /* Check and delete the same handle to prevent replacement between operations. */
-  DWORD err = 0;
   if (check_link) {
     FILE_ATTRIBUTE_TAG_INFO info;
     if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof(info)))
@@ -407,6 +398,9 @@ retry_open:
     }
   }
   CloseHandle(h);
+done:
+  caml_leave_blocking_section();
+  caml_stat_free(pathname);
   if (err) {
     caml_win32_maperr(err);
     uerror("unlinkat", v_pathname);
