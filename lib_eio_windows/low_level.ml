@@ -274,15 +274,9 @@ let eio_openat dirfd ~beneath ~follow path flags dis create =
 let open_on_worker ~sw dirfd path fn =
   Fd.use_exn_opt "openat" dirfd @@ fun dirfd ->
   Switch.check sw;
-  (* Capture cwd before yielding and keep borrowed handles live until completion. *)
   let path = nt_path dirfd path in
   in_worker_thread ~label:"openat" (fun () -> fn dirfd path)
   |> Fd.of_unix ~sw ~blocking:true ~close_unix:true
-
-(* Closing a temporary lookup handle must not discard a newly opened file. *)
-let with_lookup_fd fd fn =
-  let finally () = try Unix.close fd with Unix.Unix_error _ -> () in
-  Fun.protect ~finally (fun () -> fn fd)
 
 let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
   open_on_worker ~sw dirfd path @@ fun dirfd path ->
@@ -292,7 +286,7 @@ let openat ?dirfd ?(beneath=false) ?(follow=Follow) ~sw path flags dis create =
     (* Refuse a leaf link before any side effect, including truncation. *)
     let parent = eio_openat dirfd ~beneath:false ~follow:Follow parent
         Flags.Open.synchronise Flags.Disposition.open_ Flags.Create.directory in
-    with_lookup_fd parent @@ fun parent ->
+    Fun.protect ~finally:(fun () -> Unix.close parent) @@ fun () ->
     eio_openat (Some parent) ~beneath:true ~follow leaf flags dis create
   | None -> eio_openat dirfd ~beneath ~follow path flags dis create
 
@@ -304,7 +298,7 @@ let resolve ~root ~follow path flags disp create root_fd =
   let root_path = lazy (eio_realpath_fd root_fd) in
   let link_target path =
     let fd = open_at ~follow:Open_link path Flags.Open.synchronise Flags.Disposition.open_ Flags.Create.empty in
-    with_lookup_fd fd reparse_target_raw
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> reparse_target_raw fd)
   in
   (* Walk up to the first prefix that opens without traversing a link. *)
   let find_link path =
@@ -348,7 +342,7 @@ let open_beneath ?dirfd ~root ~sw ~follow path flags disp create =
   | None ->
     let fd = eio_openat None ~beneath:true ~follow:Follow root
         Flags.Open.generic_read Flags.Disposition.open_ Flags.Create.directory in
-    with_lookup_fd fd resolve
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> resolve fd)
 
 let read_link ?dirfd path =
   Switch.run @@ fun sw ->
