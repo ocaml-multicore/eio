@@ -28,6 +28,9 @@ end
 module Fd = Fd
 (** A safe wrapper for {!Unix.file_descr}. *)
 
+module Dev = Dev
+(** Unix device numbers. *)
+
 (** Eio resources backed by an OS file descriptor. *)
 module Resource : sig
   type 'a t = ([> `Unix_fd] as 'a) Eio.Resource.t
@@ -171,6 +174,9 @@ module Private : sig
   val chmod_unix : Unix.file_descr -> string -> flags:int -> mode:int -> unit
   val chown : flags:int -> uid:int64 -> gid:int64 -> Fd.t -> string -> unit
   val chown_unix : flags:int -> uid:int64 -> gid:int64 -> Unix.file_descr -> string -> unit
+
+  val rdev_of_int64 : kind:Eio.File.Stat.kind -> int64 -> Dev.t option
+  (** [rdev_of_int64 ~kind x] is [Some x] if [kind] is a device, or [None] otherwise. *)
 
   val getaddrinfo : service:string -> string -> Eio.Net.Sockaddr.t list
   val stream_local_addr : Fd.t -> Eio.Net.Sockaddr.stream option

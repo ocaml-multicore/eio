@@ -120,6 +120,29 @@ let try_chown ?uid ?gid path ~follow =
   | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
 ```
 
+# Unix device numbers
+
+```ocaml
+# let module D = Eio_unix.Dev in
+  List.iter (fun (major, minor) ->
+      let d = D.make ~major ~minor in
+      assert (D.major d = major && D.minor d = minor)
+    ) [0, 0; 1, 3; 255, 255];
+  assert (Fmt.str "%a" D.pp (D.make ~major:1 ~minor:3) = "1:3");
+  let overflow = if Sys.word_size = 64 then [max_int, 0; 0, max_int] else [] in
+  List.iter (fun (major, minor) ->
+      match D.make ~major ~minor with
+      | exception Invalid_argument _ -> ()
+      | _ -> assert false
+    ) ((-1, 0) :: (0, -1) :: overflow);
+  run @@ fun env ->
+  let st = Path.stat ~follow:true (env#fs / "/dev/null") in
+  assert (st.kind = `Character_special);
+  let d = Option.get st.rdev in
+  assert (Eio.File.Dev.equal d (D.make ~major:(D.major d) ~minor:(D.minor d)));;
+- : unit = ()
+```
+
 # Basic test cases
 
 Creating a file and reading it back:

@@ -80,6 +80,12 @@ let chown_unix ~flags ~uid ~gid fd path =
 let chown ~flags ~uid ~gid fd path =
   Fd.use_exn "chown" fd (fun fd -> chown_unix ~uid ~gid ~flags fd path)
 
+(* [st_rdev] is only meaningful for device nodes *)
+let rdev_of_int64 ~kind x =
+  match kind with
+  | `Character_special | `Block_device -> Some (Eio.File.Dev.of_int64 x)
+  | _ -> None
+
 type sockaddr = [ `Tcp of Eio.Net.Ipaddr.v4v6 * int
                 | `Udp of Eio.Net.Ipaddr.v4v6 * int ]
 

@@ -7,6 +7,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <string.h>
+#ifdef __linux__
+/* [makedev] and friends have lived here rather than in <sys/types.h>
+   since glibc 2.28. See makedev(3). */
+# include <sys/sysmacros.h>
+#endif
 #ifdef _WIN32
 # include <winsock2.h>
 # include <ws2tcpip.h>
@@ -194,6 +199,30 @@ CAMLprim value eio_unix_fchownat(value v_fd, value v_path, value v_uid, value v_
   if (ret == -1)
     caml_uerror("fchownat", v_path);
   CAMLreturn(Val_unit);
+#endif
+}
+
+CAMLprim value eio_unix_makedev(value v_major, value v_minor) {
+#ifdef _WIN32
+  caml_unix_error(EOPNOTSUPP, "makedev not supported on Windows", Nothing);
+#else
+  return caml_copy_int64((int64_t) (dev_t) makedev(Long_val(v_major), Long_val(v_minor)));
+#endif
+}
+
+CAMLprim value eio_unix_dev_major(value v_dev) {
+#ifdef _WIN32
+  caml_unix_error(EOPNOTSUPP, "major not supported on Windows", Nothing);
+#else
+  return Val_int(major((dev_t) Int64_val(v_dev)));
+#endif
+}
+
+CAMLprim value eio_unix_dev_minor(value v_dev) {
+#ifdef _WIN32
+  caml_unix_error(EOPNOTSUPP, "minor not supported on Windows", Nothing);
+#else
+  return Val_int(minor((dev_t) Int64_val(v_dev)));
 #endif
 }
 

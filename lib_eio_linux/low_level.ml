@@ -372,15 +372,16 @@ let float_of_time s ns =
 
 let eio_of_statx x =
   let module X = Uring.Statx in
+  let kind = X.kind x in
   { Eio.File.Stat.
-    dev     = X.dev x;
+    dev     = Eio.File.Dev.of_int64 (X.dev x);
     ino     = X.ino x;
-    kind    = X.kind x;
+    kind;
     perm    = X.perm x;
     nlink   = X.nlink x;
     uid     = X.uid x;
     gid     = X.gid x;
-    rdev    = X.rdev x;
+    rdev    = Eio_unix.Private.rdev_of_int64 ~kind (X.rdev x);
     size    = X.size x |> Optint.Int63.of_int64;
     blksize = X.blksize x;
     blocks  = X.blocks x;

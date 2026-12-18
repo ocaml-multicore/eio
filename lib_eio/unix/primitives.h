@@ -28,4 +28,7 @@ CAMLprim value caml_eio_sockopt_int_set(value, value, value);
 CAMLprim value caml_eio_sockopt_int_get(value, value);
 CAMLprim value caml_eio_sockopt_string_set(value, value, value);
 CAMLprim value caml_eio_sockopt_string_get(value, value);
+CAMLprim value eio_unix_makedev(value, value);
+CAMLprim value eio_unix_dev_major(value);
+CAMLprim value eio_unix_dev_minor(value);
 CAMLprim value eio_unix_is_blocking(value);
