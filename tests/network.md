@@ -217,6 +217,7 @@ since it will be different in each run:
 let run_dgram2 ~e1 addr ~net sw =
   let server_addr = `Udp (addr, 8082) in
   let listening_socket = Eio.Net.datagram_socket ~sw net server_addr in
+  assert (Eio.Net.local_addr_datagram listening_socket = Some server_addr);
   Fiber.both
     (fun () ->
       let buf = Cstruct.create 20 in
@@ -418,19 +419,42 @@ Wrapping a Unix FD as an datagram Eio socket:
 - : unit = ()
 ```
 
+A UDP socket has a peer only after it has been connected.
+
+```ocaml
+# Eio_main.run @@ fun env ->
+  Switch.run @@ fun sw ->
+  let a = Eio.Net.datagram_socket ~sw env#net `UdpV4 in
+  let b = Eio.Net.datagram_socket ~sw env#net (`Udp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  assert (Eio.Net.local_addr_datagram a = None);
+  let dst = Option.get (Eio.Net.local_addr_datagram b) in
+  assert (Eio.Net.local_addr b = Some (dst :> Eio.Net.Sockaddr.t));
+  Eio.Net.send a ~dst [Cstruct.of_string "hello"];
+  assert (Option.is_some (Eio.Net.local_addr a));
+  assert (Eio.Net.peer_addr_datagram a = None);
+  ignore (Eio.Net.recv b (Cstruct.create 5));
+  assert (Eio.Net.peer_addr_datagram b = None);
+  Eio_unix.Fd.use_exn "connect" (Eio_unix.Net.fd a) (fun fd ->
+      Unix.connect fd (Eio_unix.Net.sockaddr_to_unix dst));
+  assert (Eio.Net.peer_addr_datagram a = Some dst);
+  assert (Eio.Net.peer_addr a = Some (dst :> Eio.Net.Sockaddr.t));;
+- : unit = ()
+```
+
 ## Accept_fork error handling
 
 On success, we close the connection immediately:
 
 ```ocaml
 # Eio_mock.Backend.run @@ fun () ->
-  let socket = Eio_mock.Net.listening_socket "tcp/80" in
+  let socket = Eio_mock.Net.listening_socket ~listening_addr:addr "tcp/80" in
   let flow = Eio_mock.Flow.make "connection" in
   let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 1234) in
   Eio_mock.Net.on_accept socket [`Return (flow, addr)];
   Switch.run @@ fun sw ->
-  Eio.Net.accept_fork ~sw ~on_error:raise socket
-    (fun _flow _addr -> ());
+  Eio.Net.accept_fork ~sw ~on_error:raise socket (fun flow peer ->
+    assert (Eio.Net.local_addr_stream flow = Some (Eio.Net.listening_addr socket));
+    assert (Eio.Net.peer_addr_stream flow = Some peer));
   traceln "Mock connection should have been closed by now";;
 +tcp/80: accepted connection from tcp:127.0.0.1:1234
 +connection: closed
@@ -664,7 +688,12 @@ Binding a source address and setting options before connecting.
           (SO_KEEPALIVE, true);
         ]
   in
-  let _ = Eio.Net.accept ~sw server in
+  let accepted, peer = Eio.Net.accept ~sw server in
+  assert (Eio.Net.peer_addr server = None);
+  assert (Eio.Net.peer_addr client = Eio.Net.local_addr server);
+  assert (Eio.Net.local_addr_stream client = Some peer);
+  assert (Eio.Net.peer_addr_stream accepted = Some peer);
+  assert (Eio.Net.peer_addr_stream client = Some (Eio.Net.listening_addr server));
   traceln "keepalive=%b" (Eio.Net.getsockopt client Eio.Net.Sockopt.SO_KEEPALIVE);;
 +keepalive=true
 - : unit = ()
@@ -677,15 +706,17 @@ The mock backend also traces the options in the order they are applied:
   Switch.run @@ fun sw ->
   let net = Eio_mock.Net.make "mock-net" in
   Eio_mock.Net.on_connect net [`Return (Eio_mock.Flow.make "flow")];
-  let _ =
-    Eio.Net.connect ~sw net addr
-      ~bind_to:(`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  let bind_to = `Tcp (Eio.Net.Ipaddr.V4.loopback, 4321) in
+  let client =
+    Eio.Net.connect ~sw net addr ~bind_to
       ~options:Eio.Net.Sockopt.[
           (SO_REUSEADDR, true);
           (SO_KEEPALIVE, true);
         ]
-  in ();;
-+mock-net: connect to tcp:127.0.0.1:8081 (bind to tcp:127.0.0.1:0)
+  in
+  assert (Eio.Net.local_addr_stream client = Some bind_to);
+  assert (Eio.Net.peer_addr_stream client = Some addr);;
++mock-net: connect to tcp:127.0.0.1:8081 (bind to tcp:127.0.0.1:4321)
 +flow: setsockopt SO_REUSEADDR = true
 +flow: setsockopt SO_KEEPALIVE = true
 +flow: closed

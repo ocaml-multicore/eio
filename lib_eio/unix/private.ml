@@ -93,6 +93,26 @@ let getaddrinfo ~service node =
   | Ok x -> List.rev (x :> Eio.Net.Sockaddr.t list)
   | Error e -> raise @@ Eio.Net.err @@ Eio.Net.Address_lookup_failed e
 
+let local_addr convert fd =
+  match Fd.use_exn "local_addr" fd Unix.getsockname with
+  | Unix.ADDR_INET (_, 0) -> None
+  | addr -> Some (convert addr)
+  (* Winsock reports an unbound socket as WSAEINVAL. *)
+  | exception Unix.Unix_error (EINVAL, _, _) when Sys.win32 -> None
+  | exception Unix.Unix_error (code, name, arg) -> raise (Err.v code name arg)
+
+let stream_local_addr = local_addr Net.sockaddr_of_unix_stream
+let datagram_local_addr = local_addr Net.sockaddr_of_unix_datagram
+
+let peer_addr convert fd =
+  match Fd.use_exn "peer_addr" fd Unix.getpeername with
+  | addr -> Some (convert addr)
+  | exception Unix.Unix_error (ENOTCONN, _, _) -> None
+  | exception Unix.Unix_error (code, name, arg) -> raise (Err.v code name arg)
+
+let stream_peer_addr = peer_addr Net.sockaddr_of_unix_stream
+let datagram_peer_addr = peer_addr Net.sockaddr_of_unix_datagram
+
 module Sockopt = struct
   (* Keep in sync with [find_sockopt] C function. *)
   type t =

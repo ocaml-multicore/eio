@@ -154,6 +154,35 @@ type 'tag ty = [`Network | `Platform of 'tag]
 type 'a t = 'a r
   constraint 'a = [> [> `Generic] ty]
 
+(** {2 Socket addresses} *)
+
+val local_addr : _ socket -> Sockaddr.t option
+(** [local_addr sock] returns the local address of [sock], or [None] if no
+    address has been assigned. Use {!listening_addr}, {!local_addr_stream}
+    or {!local_addr_datagram} for a more precise type. *)
+
+val peer_addr : _ socket -> Sockaddr.t option
+(** [peer_addr sock] returns the address of the connected peer, or [None]
+    for a listening or unconnected socket. *)
+
+val local_addr_stream : _ stream_socket -> Sockaddr.stream option
+(** [local_addr_stream sock] is {!local_addr} for stream sockets. *)
+
+val peer_addr_stream : _ stream_socket -> Sockaddr.stream option
+(** [peer_addr_stream sock] returns the address of the connected peer, or [None]
+    if the socket is unconnected. *)
+
+val local_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
+(** [local_addr_datagram sock] is {!local_addr} for datagram sockets.
+    Binding to port zero returns the port chosen by the OS. An unbound
+    [`UdpV4] or [`UdpV6] socket has no local address until its first send
+    or connect. *)
+
+val peer_addr_datagram : _ datagram_socket -> Sockaddr.datagram option
+(** [peer_addr_datagram sock] returns the default destination set by connecting
+    [sock], or [None] if unconnected. Sending or receiving a datagram does not
+    set the peer. *)
+
 (** {2 Socket options} *)
 
 module Sockopt : sig
@@ -530,6 +559,8 @@ module Pi : sig
     include Flow.Pi.SOURCE with type t := t
     include Flow.Pi.SINK with type t := t
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.stream option
+    val peer_addr : t -> Sockaddr.stream option
     val close : t -> unit
   end
 
@@ -541,6 +572,8 @@ module Pi : sig
     type tag
     include Flow.Pi.SHUTDOWN
     include SOCKET with type t := t
+    val local_addr : t -> Sockaddr.datagram option
+    val peer_addr : t -> Sockaddr.datagram option
     val send : t -> ?dst:Sockaddr.datagram -> Cstruct.t list -> unit
     val recv : t -> Cstruct.t -> Sockaddr.datagram * int
     val close : t -> unit

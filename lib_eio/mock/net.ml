@@ -43,6 +43,7 @@ module Impl = struct
     traceln "%s: connect to %a%a" t.label Eio.Net.Sockaddr.pp addr
       (Fmt.option pp_bind_to) bind_to;
     let socket = Handler.run t.on_connect in
+    let socket = Flow.with_addresses ~local_addr:bind_to ~peer_addr:addr socket in
     Switch.on_release sw (fun () -> Eio.Flow.close socket);
     let rec trace_options : Eio.Net.Sockopt.settings -> unit = function
       | [] -> ()
@@ -125,7 +126,8 @@ module Listening_socket = struct
       let socket, addr = Handler.run t.on_accept in
       Flow.attach_to_switch (socket : Flow.t) sw;
       traceln "%s: accepted connection from %a" t.label Eio.Net.Sockaddr.pp addr;
-      (socket :> tag Eio.Net.stream_socket_ty r), addr
+      let socket = (socket :> tag Eio.Net.stream_socket_ty r) in
+      Flow.with_addresses ~local_addr:(Some t.listening_addr) ~peer_addr:addr socket, addr
 
   let close t =
     traceln "%s: closed" t.label
