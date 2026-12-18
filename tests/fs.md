@@ -143,6 +143,30 @@ let try_chown ?uid ?gid path ~follow =
 - : unit = ()
 ```
 
+# Unix filesystem nodes
+
+```ocaml
+# run ~clear:["fifo-dir"] @@ fun env ->
+  let dir = env#cwd / "fifo-dir" in
+  Path.mkdir ~perm:0o700 dir;
+  Path.with_subtree dir @@ fun sub ->
+  let create name = Eio_unix.mknod ~kind:`Fifo ~perm:0o666 (sub / name) in
+  create "pipe";
+  let st = Path.stat ~follow:false (sub / "pipe") in
+  assert (st.kind = `Fifo && st.perm = 0o644 && st.rdev = None);
+  (try create "pipe"; assert false with Eio.Io (Eio.Fs.E (Already_exists _), _) -> ());
+  List.iter (fun name ->
+      try create name; assert false
+      with Eio.Io (Eio.Fs.E (Not_found _), _) -> ()
+    ) ["missing/pipe"; "missing/"; "missing/."];
+  Path.symlink ~link_to:".." (sub / "up");
+  List.iter (fun name ->
+      try create name; assert false
+      with Eio.Io (Eio.Fs.E (Permission_denied _), _) -> ()
+    ) ["../escape-fifo"; "up/escape-fifo"];;
+- : unit = ()
+```
+
 # Basic test cases
 
 Creating a file and reading it back:

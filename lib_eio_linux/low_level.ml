@@ -734,6 +734,14 @@ let chmod ~follow ~mode dirfd path =
       )
   with Unix.Unix_error (code, name, arg) -> raise @@ Err.v code name arg
 
+let mknod kind ~perm dirfd path =
+  let path = if String.ends_with ~suffix:"/" path then path ^ "." else path in
+  try
+    with_parent_dir "mknod" dirfd path @@ fun parent leaf ->
+    Eio_unix.run_in_systhread ~label:"mknod" @@ fun () ->
+    Eio_unix.Private.mknod parent leaf ~kind ~perm
+  with Unix.Unix_error (code, name, arg) -> raise @@ Err.v code name arg
+
 let chown ~follow ?(uid=(-1L)) ?(gid=(-1L)) dirfd path =
   try
     Switch.run @@ fun sw ->

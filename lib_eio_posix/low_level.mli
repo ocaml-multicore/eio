@@ -83,6 +83,11 @@ val symlink : link_to:string -> dir_fd -> string -> unit
 (** [symlink ~link_to dir path] will create a new symlink at [dir / path]
     linking to [link_to]. *)
 
+val mknod : Eio_unix.node_kind -> perm:int -> dir_fd -> string -> unit
+(** [mknod kind ~perm dir path] creates a filesystem node of type [kind] at [dir / path].
+
+    Creating a device node normally requires privileges. *)
+
 val chmod : follow:bool -> mode:int -> dir_fd -> string -> unit
 
 val chown : follow:bool -> ?uid:int64 -> ?gid:int64 -> dir_fd -> string -> unit

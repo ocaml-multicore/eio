@@ -19,6 +19,15 @@ let sleep d =
 
 let run_in_systhread = Thread_pool.run_in_systhread
 
+let mknod ~kind ~perm ((Eio.Resource.T (dir, ops), path) as t) =
+  try
+    match Eio.Resource.get_opt ops Private.Mknod with
+    | Some fn -> fn dir ~kind ~perm path
+    | None -> raise (Err.v Unix.EOPNOTSUPP "mknod" path)
+  with Eio.Io _ as ex ->
+    let bt = Printexc.get_raw_backtrace () in
+    Eio.Exn.reraise_with_context ex bt "creating node %a" Eio.Path.pp t
+
 let set_signal = Private.Signal_fd.set_signal
 
 module Ipaddr = Net.Ipaddr

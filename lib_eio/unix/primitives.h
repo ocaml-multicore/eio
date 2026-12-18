@@ -23,6 +23,7 @@ CAMLprim value eio_unix_override_signal_handler(value);
 CAMLprim value eio_unix_readlinkat(value, value, value);
 CAMLprim value eio_unix_fchmodat(value, value, value, value);
 CAMLprim value eio_unix_fchownat(value, value, value, value, value);
+CAMLprim value eio_unix_mknodat(value, value, value, value, value);
 CAMLprim value eio_unix_getaddrinfo(value, value);
 CAMLprim value caml_eio_sockopt_int_set(value, value, value);
 CAMLprim value caml_eio_sockopt_int_get(value, value);

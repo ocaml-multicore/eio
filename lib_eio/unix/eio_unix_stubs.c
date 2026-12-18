@@ -226,6 +226,42 @@ CAMLprim value eio_unix_dev_minor(value v_dev) {
 #endif
 }
 
+/* Keep in sync with [mknod] in private.ml. */
+#ifndef _WIN32
+static mode_t eio_unix_node_type(value v_kind) {
+  switch (Int_val(v_kind)) {
+    case 0: return S_IFIFO;
+    case 1: return S_IFSOCK;
+    case 2: return S_IFREG;
+    case 3: return S_IFCHR;
+    case 4: return S_IFBLK;
+    default: caml_invalid_argument("mknodat: unknown node kind");
+  }
+}
+#endif
+
+CAMLprim value eio_unix_mknodat(value v_fd, value v_path, value v_kind, value v_perm, value v_dev) {
+#ifdef _WIN32
+  caml_unix_error(EOPNOTSUPP, "mknodat not supported on Windows", v_path);
+#else
+  CAMLparam1(v_path);
+  int fd = Int_val(v_fd);
+  char *path;
+  mode_t mode = eio_unix_node_type(v_kind) | (Int_val(v_perm) & 07777);
+  dev_t dev = (dev_t) Int64_val(v_dev);
+  int ret;
+  if ((int64_t) dev != Int64_val(v_dev)) caml_invalid_argument("mknodat: device number out of range");
+  caml_unix_check_path(v_path, "mknodat");
+  path = caml_stat_strdup(String_val(v_path));
+  caml_enter_blocking_section_no_pending();
+  ret = mknodat(fd, path, mode, dev);
+  caml_leave_blocking_section();
+  caml_stat_free_preserving_errno(path);
+  if (ret == -1) caml_uerror("mknodat", v_path);
+  CAMLreturn(Val_unit);
+#endif
+}
+
 static int caml_eai_of_unix(int eai) {
   switch (eai) {
     // These numbers must match the order of constructors in Eio.Net.Getaddrinfo_error.t
