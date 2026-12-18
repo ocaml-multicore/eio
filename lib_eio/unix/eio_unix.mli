@@ -28,6 +28,9 @@ end
 module Fd = Fd
 (** A safe wrapper for {!Unix.file_descr}. *)
 
+module Dev = Dev
+(** Unix device numbers. *)
+
 (** Eio resources backed by an OS file descriptor. *)
 module Resource : sig
   type 'a t = ([> `Unix_fd] as 'a) Eio.Resource.t
@@ -56,6 +59,23 @@ type source_ty = [`Unix_fd | Eio.Resource.close_ty | Eio.Flow.source_ty]
 type sink_ty   = [`Unix_fd | Eio.Resource.close_ty | Eio.Flow.sink_ty]
 type 'a source = ([> source_ty] as 'a) r
 type 'a sink = ([> sink_ty] as 'a) r
+
+type node_kind = [
+  | `Fifo                           (** FIFO (named pipe). *)
+  | `Socket                         (** Unix-domain socket. *)
+  | `Regular_file                   (** Regular file. *)
+  | `Character_special of Dev.t     (** Character device with the given device number. *)
+  | `Block_device of Dev.t          (** Block device with the given device number. *)
+]
+(** The kind of filesystem node to create with {!mknod}. *)
+
+val mknod : kind:node_kind -> perm:Eio.File.Unix_perm.t -> _ Eio.Path.t -> unit
+(** [mknod ~kind ~perm path] creates a new node at [path], subject to the
+    process umask. It fails if the name already exists.
+
+    Only [`Fifo] is portable across Unix systems. Device nodes usually
+    require privileges. Providers without this operation, including Windows,
+    raise [Eio.Io] with {!Eio.Exn.Not_available}. *)
 
 val await_readable : Unix.file_descr -> unit
 (** [await_readable fd] blocks until [fd] is readable (or has an error). *)
@@ -171,6 +191,14 @@ module Private : sig
   val chmod_unix : Unix.file_descr -> string -> flags:int -> mode:int -> unit
   val chown : flags:int -> uid:int64 -> gid:int64 -> Fd.t -> string -> unit
   val chown_unix : flags:int -> uid:int64 -> gid:int64 -> Unix.file_descr -> string -> unit
+
+  val rdev_of_int64 : kind:Eio.File.Stat.kind -> int64 -> Dev.t option
+  (** [rdev_of_int64 ~kind x] is [Some x] if [kind] is a device, or [None] otherwise. *)
+
+  type (_, _, _) Eio.Resource.pi +=
+    | Mknod : ('t, 't -> kind:node_kind -> perm:int -> string -> unit, [> `Dir]) Eio.Resource.pi
+
+  val mknod : Unix.file_descr -> string -> kind:node_kind -> perm:int -> unit
 
   val getaddrinfo : service:string -> string -> Eio.Net.Sockaddr.t list
   val stream_local_addr : Fd.t -> Eio.Net.Sockaddr.stream option

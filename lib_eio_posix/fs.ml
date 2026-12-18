@@ -169,6 +169,7 @@ and Handler : sig
 end = struct
   let v = Eio.Resource.handler [
       H (Eio.Fs.Pi.Dir, (module Dir));
+      H (Eio_unix.Private.Mknod, (fun t ~kind ~perm -> Err.run (Low_level.mknod kind ~perm (Dir.fd t))));
       H (Posix_dir, Dir.fd);
     ]
 end

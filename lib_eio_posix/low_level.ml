@@ -358,15 +358,15 @@ module Resolve = struct
      If unconfined, just call [fn None path].
      If you need to follow [leaf] if it turns out to be a symlink,
      use [with_parent_loop] instead. *)
-  let with_parent op fd path fn = (* todo: use o_resolve_beneath if available *)
+  let with_parent ?(follow_trailing_slash=false) op fd path fn = (* todo: use o_resolve_beneath if available *)
     match fd with
     | Fs ->
       let path = if path = "" then "." else path in
       fn None path
-    | Cwd -> with_parent_loop ~follow_trailing_slash:false path (fun x y -> Ok (fn x y))
+    | Cwd -> with_parent_loop ~follow_trailing_slash path (fun x y -> Ok (fn x y))
     | Fd dirfd ->
       Fd.use_exn op dirfd @@ fun dirfd ->
-      with_parent_loop ~dirfd ~follow_trailing_slash:false path (fun x y -> Ok (fn x y))
+      with_parent_loop ~dirfd ~follow_trailing_slash path (fun x y -> Ok (fn x y))
 
   let open_unconfined ~sw ~mode dirfd path flags =
     let flags = if trailing_slash path then Open_flags.(flags + directory) else flags in
@@ -490,6 +490,12 @@ let symlink ~link_to new_dir new_path =
   Resolve.with_parent "symlink-new" new_dir new_path @@ fun new_dir new_path ->
   let new_dir = Option.value new_dir ~default:at_fdcwd in
   eio_symlinkat link_to new_dir new_path
+
+let mknod kind ~perm dirfd path =
+  in_worker_thread "mknod" @@ fun () ->
+  Resolve.with_parent ~follow_trailing_slash:true "mknod" dirfd path @@ fun dirfd path ->
+  let dirfd = Option.value dirfd ~default:at_fdcwd in
+  Eio_unix.Private.mknod dirfd path ~kind ~perm
 
 let read_link dirfd path =
   in_worker_thread "read_link" @@ fun () ->

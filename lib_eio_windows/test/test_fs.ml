@@ -1217,7 +1217,15 @@ let test_trailing_link ~junction env () =
         ) [Path.unlink; Path.rmdir; Path.rmtree]
     ) ["/"; "\\"; "//"; "\\\\"; "/."; "\\."; "/\\"]
 
+let test_mknod env () =
+  let cwd = Eio.Stdenv.cwd env in
+  Alcotest.(check bool) "no device node" true ((Path.stat ~follow:true cwd).rdev = None);
+  match Eio_unix.mknod ~kind:`Fifo ~perm:0o600 (cwd / "fifo") with
+  | exception Eio.Io (Eio.Exn.Not_available _, _) -> ()
+  | () -> Alcotest.fail "Unexpected FIFO support"
+
 let tests () = [
+  "mknod", `Quick, test_mknod;
   "create-write-read", `Quick, test_create_and_read;
   "positioned I/O unavailable", `Quick, test_positioned_io_unavailable;
   "absolute-join", `Quick, test_absolute_join;
