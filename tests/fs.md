@@ -118,6 +118,11 @@ let try_chown ?uid ?gid path ~follow =
   match Eio.Path.chown ?uid ?gid ~follow path with
   | () -> traceln "chown %a -> ok" Path.pp path
   | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
+
+let try_with_tmpdir ?prefix ?suffix fn =
+  match Eio_unix.with_tmpdir ?prefix ?suffix fn with
+  | () -> ()
+  | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
 ```
 
 # Basic test cases
@@ -2046,5 +2051,71 @@ Can't check that fsync actually worked, but at least make sure it doesn't crash:
 +mkdir <cwd:dir1> -> ok
 +sync_dir <cwd:dir1> -> ok
 +sync_dir <dir1> -> ok
+- : unit = ()
+```
+
+# Temporary directories
+
+Temporary directories can be kept.
+
+```ocaml
+# run @@ fun env ->
+  let cwd = Eio.Stdenv.cwd env in
+  let mk_tmp ?keep () =
+    Eio.Switch.run @@ fun sw ->
+    let e = Eio.Path.open_tmpdir ~sw ?keep cwd in
+    Eio.traceln "created tmpdir";
+    Eio.Path.save ~create:(`Exclusive 0o644) (e / "foo.txt") "hello";
+    Eio.traceln "wrote foo.txt in tmp";
+    Eio.Path.native_exn e
+  in
+  let tmp = mk_tmp () in
+  Eio.traceln "tmpdir still exists? %b" (Eio.Path.is_directory (cwd / tmp));
+  let tmp2 = mk_tmp ~keep:true () in
+  Eio.traceln "tmpdir still exists? %b" (Eio.Path.is_directory (cwd / tmp2));;
++created tmpdir
++wrote foo.txt in tmp
++tmpdir still exists? false
++created tmpdir
++wrote foo.txt in tmp
++tmpdir still exists? true
+- : unit = ()
+```
+
+Temporary directories are restricted.
+
+```ocaml
+# run @@ fun _ ->
+  Eio_unix.with_tmpdir @@ fun e ->
+  try
+    Eio.Path.save ~create:(`Exclusive 0o644) (e / "../foo.txt") "Escape?"
+  with
+    | Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied _), _) -> Eio.traceln "permission denied"
++permission denied
+- : unit = ()
+```
+
+Affixes are validated.
+
+```ocaml
+# run @@ fun _ ->
+  try_with_tmpdir ~prefix:"../" ignore;
+  try_with_tmpdir ~suffix:"\\path" ignore;
++Invalid_argument("tmpdir prefix is invalid: ../")
++Invalid_argument("tmpdir suffix is invalid: \\path")
+- : unit = ()
+```
+
+Something sensible happens if `TMPDIR` or `TEMP` are not defined. In this case,
+we use a default value.
+
+<!-- $MDX version>=5.5 -->
+```ocaml
+# run @@ fun _ ->
+  Unix.unsetenv "TEMP";
+  Unix.unsetenv "TMPDIR";
+  try_with_tmpdir @@ fun _ ->
+  Eio.traceln "Tmpdir found.";;
++Tmpdir found.
 - : unit = ()
 ```

@@ -242,3 +242,40 @@ let sync_dir t =
   with Exn.Io _ as ex ->
     let bt = Printexc.get_raw_backtrace () in
     Exn.reraise_with_context ex bt "synchronising %a" pp t
+
+let invalid_affix s =
+  String.exists (function
+    | '/' | '\\' -> true
+    | _ -> false) s
+
+let prng_key = Domain.DLS.new_key Random.State.make_self_init
+
+let open_tmpdir ~sw ?(perm = 0o700) ?(prefix = "tmp-") ?(suffix = "")
+    ?(keep = false) dir =
+  if invalid_affix prefix then Fmt.invalid_arg "tmpdir prefix is invalid: %s" prefix;
+  if invalid_affix suffix then Fmt.invalid_arg "tmpdir suffix is invalid: %s" suffix;
+  let random_state = Domain.DLS.get prng_key in
+  let dir = open_subtree ~sw dir in
+  let rec try_to_mkdir retries =
+    let rnd = (Random.State.bits random_state) land 0xFFFFFF in
+    let name = Printf.sprintf "%s%06x%s" prefix rnd suffix in
+    let path = dir / name in
+    match mkdir ~perm path with
+    | () -> path
+    | exception Exn.Io (Fs.E (Already_exists _), _) when retries > 0 ->
+      try_to_mkdir (retries - 1)
+  in
+  let path = try_to_mkdir 5 in
+  (* Register the directory removal now, so it happens after the close from
+     the [open_subtree] just below. *)
+  if not keep then
+    Switch.on_release sw (fun () -> rmdir path);
+  let tmpdir = open_subtree ~sw path in
+  if not keep then
+    Switch.on_release sw (fun () ->
+      (* Calling rmtree on tmpdir will result in unlinkat failures, so we first
+         clear the directory using the FD and this will allow the previously
+         installed [rmdir] to remove the now empty directory. *)
+      let fpaths = read_dir tmpdir |> List.map ((/) tmpdir) in
+      List.iter (rmtree ~missing_ok:true) fpaths);
+  tmpdir
