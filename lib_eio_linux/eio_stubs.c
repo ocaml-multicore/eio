@@ -72,10 +72,10 @@ CAMLprim value caml_eio_mkdirat(value v_fd, value v_path, value v_perm) {
   int ret;
   caml_unix_check_path(v_path, "mkdirat");
   path = caml_stat_strdup(String_val(v_path));
-  caml_enter_blocking_section();
+  caml_enter_blocking_section_no_pending();
   ret = mkdirat(Int_val(v_fd), path, Int_val(v_perm));
   caml_leave_blocking_section();
-  caml_stat_free(path);
+  caml_stat_free_preserving_errno(path);
   if (ret == -1) uerror("mkdirat", v_path);
   CAMLreturn(Val_unit);
 }
@@ -87,14 +87,12 @@ CAMLprim value caml_eio_renameat(value v_old_fd, value v_old_path, value v_new_f
   int ret;
   caml_unix_check_path(v_old_path, "renameat-old");
   caml_unix_check_path(v_new_path, "renameat-new");
-  old_path = caml_stat_strdup(String_val(v_old_path));
-  new_path = caml_stat_strdup(String_val(v_new_path));
-  caml_enter_blocking_section();
+  eio_copy_paths(v_old_path, v_new_path, &old_path, &new_path);
+  caml_enter_blocking_section_no_pending();
   ret = renameat(Int_val(v_old_fd), old_path,
   		 Int_val(v_new_fd), new_path);
   caml_leave_blocking_section();
-  caml_stat_free(old_path);
-  caml_stat_free(new_path);
+  caml_stat_free_preserving_errno(old_path);
   if (ret == -1) uerror("renameat", v_old_path);
   CAMLreturn(Val_unit);
 }
@@ -106,13 +104,11 @@ CAMLprim value caml_eio_symlinkat(value v_old_path, value v_new_fd, value v_new_
   int ret;
   caml_unix_check_path(v_old_path, "symlinkat-old");
   caml_unix_check_path(v_new_path, "symlinkat-new");
-  old_path = caml_stat_strdup(String_val(v_old_path));
-  new_path = caml_stat_strdup(String_val(v_new_path));
-  caml_enter_blocking_section();
+  eio_copy_paths(v_old_path, v_new_path, &old_path, &new_path);
+  caml_enter_blocking_section_no_pending();
   ret = symlinkat(old_path, Int_val(v_new_fd), new_path);
   caml_leave_blocking_section();
-  caml_stat_free(old_path);
-  caml_stat_free(new_path);
+  caml_stat_free_preserving_errno(old_path);
   if (ret == -1) uerror("symlinkat", v_old_path);
   CAMLreturn(Val_unit);
 }
