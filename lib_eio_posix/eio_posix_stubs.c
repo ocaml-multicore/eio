@@ -46,12 +46,6 @@
 #define caml_copy_int63(v) caml_copy_int64(v << 1)
 #endif
 
-static void caml_stat_free_preserving_errno(void *ptr) {
-  int saved = errno;
-  caml_stat_free(ptr);
-  errno = saved;
-}
-
 /* Wait for a single FD to become readable or writable, with a timeout. */
 CAMLprim value caml_eio_posix_select_one(value v_fd, value v_write, value v_timeout) {
 #ifndef __APPLE__
@@ -214,7 +208,7 @@ CAMLprim value caml_eio_posix_mkdirat(value v_fd, value v_path, value v_perm) {
   int ret;
   caml_unix_check_path(v_path, "mkdirat");
   path = caml_stat_strdup(String_val(v_path));
-  caml_enter_blocking_section();
+  caml_enter_blocking_section_no_pending();
   ret = mkdirat(Int_val(v_fd), path, Int_val(v_perm));
   caml_leave_blocking_section();
   caml_stat_free_preserving_errno(path);
@@ -400,18 +394,13 @@ CAMLprim value caml_eio_posix_unlinkat(value v_fd, value v_path, value v_dir) {
 
 CAMLprim value caml_eio_posix_renameat(value v_old_fd, value v_old_path, value v_new_fd, value v_new_path) {
   CAMLparam2(v_old_path, v_new_path);
-  size_t old_path_len = caml_string_length(v_old_path);
-  size_t new_path_len = caml_string_length(v_new_path);
   char *old_path;
   char *new_path;
   int ret;
   caml_unix_check_path(v_old_path, "renameat-old");
   caml_unix_check_path(v_new_path, "renameat-new");
-  old_path = caml_stat_alloc(old_path_len + new_path_len + 2);
-  new_path = old_path + old_path_len + 1;
-  memcpy(old_path, String_val(v_old_path), old_path_len + 1);
-  memcpy(new_path, String_val(v_new_path), new_path_len + 1);
-  caml_enter_blocking_section();
+  eio_copy_paths(v_old_path, v_new_path, &old_path, &new_path);
+  caml_enter_blocking_section_no_pending();
   ret = renameat(Int_val(v_old_fd), old_path,
                  Int_val(v_new_fd), new_path);
   caml_leave_blocking_section();
@@ -422,18 +411,13 @@ CAMLprim value caml_eio_posix_renameat(value v_old_fd, value v_old_path, value v
 
 CAMLprim value caml_eio_posix_symlinkat(value v_old_path, value v_new_fd, value v_new_path) {
   CAMLparam2(v_old_path, v_new_path);
-  size_t old_path_len = caml_string_length(v_old_path);
-  size_t new_path_len = caml_string_length(v_new_path);
   char *old_path;
   char *new_path;
   int ret;
   caml_unix_check_path(v_old_path, "symlinkat-old");
   caml_unix_check_path(v_new_path, "symlinkat-new");
-  old_path = caml_stat_alloc(old_path_len + new_path_len + 2);
-  new_path = old_path + old_path_len + 1;
-  memcpy(old_path, String_val(v_old_path), old_path_len + 1);
-  memcpy(new_path, String_val(v_new_path), new_path_len + 1);
-  caml_enter_blocking_section();
+  eio_copy_paths(v_old_path, v_new_path, &old_path, &new_path);
+  caml_enter_blocking_section_no_pending();
   ret = symlinkat(old_path, Int_val(v_new_fd), new_path);
   caml_leave_blocking_section();
   caml_stat_free_preserving_errno(old_path);
