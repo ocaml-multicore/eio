@@ -4,6 +4,7 @@ module Fd = Fd
 module Resource = Resource
 module Private = Private
 module Err = Err
+module Dev = Dev
 
 include Types
 
@@ -17,6 +18,15 @@ let sleep d =
   Eio.Time.Mono.sleep (Effect.perform Private.Get_monotonic_clock) d
 
 let run_in_systhread = Thread_pool.run_in_systhread
+
+let mknod ~kind ~perm ((Eio.Resource.T (dir, ops), path) as t) =
+  try
+    match Eio.Resource.get_opt ops Private.Mknod with
+    | Some fn -> fn dir ~kind ~perm path
+    | None -> raise (Err.v Unix.EOPNOTSUPP "mknod" path)
+  with Eio.Io _ as ex ->
+    let bt = Printexc.get_raw_backtrace () in
+    Eio.Exn.reraise_with_context ex bt "creating node %a" Eio.Path.pp t
 
 let set_signal = Private.Signal_fd.set_signal
 

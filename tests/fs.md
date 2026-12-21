@@ -120,6 +120,53 @@ let try_chown ?uid ?gid path ~follow =
   | exception ex -> traceln "@[<h>%a@]" Eio.Exn.pp ex
 ```
 
+# Unix device numbers
+
+```ocaml
+# let module D = Eio_unix.Dev in
+  List.iter (fun (major, minor) ->
+      let d = D.make ~major ~minor in
+      assert (D.major d = major && D.minor d = minor)
+    ) [0, 0; 1, 3; 255, 255];
+  assert (Fmt.str "%a" D.pp (D.make ~major:1 ~minor:3) = "1:3");
+  let overflow = if Sys.word_size = 64 then [max_int, 0; 0, max_int] else [] in
+  List.iter (fun (major, minor) ->
+      match D.make ~major ~minor with
+      | exception Invalid_argument _ -> ()
+      | _ -> assert false
+    ) ((-1, 0) :: (0, -1) :: overflow);
+  run @@ fun env ->
+  let st = Path.stat ~follow:true (env#fs / "/dev/null") in
+  assert (st.kind = `Character_special);
+  let d = Option.get st.rdev in
+  assert (Eio.File.Dev.equal d (D.make ~major:(D.major d) ~minor:(D.minor d)));;
+- : unit = ()
+```
+
+# Unix filesystem nodes
+
+```ocaml
+# run ~clear:["fifo-dir"] @@ fun env ->
+  let dir = env#cwd / "fifo-dir" in
+  Path.mkdir ~perm:0o700 dir;
+  Path.with_subtree dir @@ fun sub ->
+  let create name = Eio_unix.mknod ~kind:`Fifo ~perm:0o666 (sub / name) in
+  create "pipe";
+  let st = Path.stat ~follow:false (sub / "pipe") in
+  assert (st.kind = `Fifo && st.perm = 0o644 && st.rdev = None);
+  (try create "pipe"; assert false with Eio.Io (Eio.Fs.E (Already_exists _), _) -> ());
+  List.iter (fun name ->
+      try create name; assert false
+      with Eio.Io (Eio.Fs.E (Not_found _), _) -> ()
+    ) ["missing/pipe"; "missing/"; "missing/."];
+  Path.symlink ~link_to:".." (sub / "up");
+  List.iter (fun name ->
+      try create name; assert false
+      with Eio.Io (Eio.Fs.E (Permission_denied _), _) -> ()
+    ) ["../escape-fifo"; "up/escape-fifo"];;
+- : unit = ()
+```
+
 # Basic test cases
 
 Creating a file and reading it back:

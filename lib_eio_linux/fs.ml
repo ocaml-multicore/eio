@@ -191,6 +191,7 @@ and Dir_handler : sig
 end = struct
   let v = Eio.Resource.handler [
       H (Eio.Fs.Pi.Dir, (module Dir));
+      H (Eio_unix.Private.Mknod, (fun t ~kind ~perm -> Low_level.mknod kind ~perm (Dir.fd t)));
       H (Eio.Resource.Close, Dir.close);
       H (Dir_fd, Dir.fd);
     ]
