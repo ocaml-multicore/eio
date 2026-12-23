@@ -691,9 +691,9 @@ val i : R.t = <abstr>
 # R.max_size i;;
 - : int = 8
 # R.set_max_size i 0;;
-Exception: Invalid_argument "Max size 0 should be positive!".
+Exception: Invalid_argument "Max size 0 should be positive".
 # R.set_max_size i (-5);;
-Exception: Invalid_argument "Max size -5 should be positive!".
+Exception: Invalid_argument "Max size -5 should be positive".
 # next := ["short\n"; "a much longer body line\n"]; R.line i;;
 +mock_flow returning 4 bytes
 +mock_flow returning 2 bytes
