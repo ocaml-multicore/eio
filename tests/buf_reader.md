@@ -679,3 +679,103 @@ Exception: Failure "Unexpected data after parsing (at offset 4)".
 +flow: read "r\n"
 - : string * string = ("foo", "bar")
 ```
+
+## Changing max_size
+
+`max_size` can be queried and updated dynamically, for example to start with a
+small limit while parsing headers and raise it afterwards:
+
+```ocaml
+# let i = R.of_flow mock_flow ~initial_size:4 ~max_size:8;;
+val i : R.t = <abstr>
+# R.max_size i;;
+- : int = 8
+# R.set_max_size i 0;;
+Exception: Invalid_argument "Max size 0 should be positive!".
+# R.set_max_size i (-5);;
+Exception: Invalid_argument "Max size -5 should be positive!".
+# next := ["short\n"; "a much longer body line\n"]; R.line i;;
++mock_flow returning 4 bytes
++mock_flow returning 2 bytes
+- : string = "short"
+# R.line i;;
++mock_flow returning 8 bytes
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.set_max_size i 100;;
+- : unit = ()
+# R.max_size i;;
+- : int = 100
+# R.line i;;
++mock_flow returning 8 bytes
++mock_flow returning 8 bytes
+- : string = "a much longer body line"
+```
+
+Lowering `max_size` below the number of already-buffered bytes does not discard
+buffered data, but still enforces the new limit on subsequent operations:
+
+```ocaml
+# let i = R.of_flow mock_flow ~initial_size:32 ~max_size:32;;
+val i : R.t = <abstr>
+# next := ["hello world\nsecond line\n"; "abcdefghijkl"]; R.ensure i 1;;
++mock_flow returning 24 bytes
+- : unit = ()
+# R.set_max_size i 8;;
+- : unit = ()
+# R.buffered_bytes i;;
+- : int = 24
+# R.line i;;
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.take 9 i;;
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.take 6 i;;
+- : string = "hello "
+# R.line i;;
+- : string = "world"
+# R.take_while ((<>) '\n') i;;
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.string "second line" i;;
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.skip 7 i;;
+- : unit = ()
+# R.line i;;
+- : string = "line"
+```
+
+When the buffer capacity is larger than the lowered `max_size`, further reads
+from the underlying flow do not read past `max_size`, and `skip` still works:
+
+```ocaml
+# R.buffered_bytes i;;
+- : int = 0
+# R.ensure i 1;;
++mock_flow returning 8 bytes
+- : unit = ()
+# R.buffered_bytes i;;
+- : int = 8
+# R.skip 10 i;;
++mock_flow returning 4 bytes
+- : unit = ()
+# R.take_all i;;
++mock_flow returning Eof
+- : string = "kl"
+```
+
+`set_max_size` also works on readers created with `of_string`:
+
+```ocaml
+# let r = R.of_string "hello\nworld\n";;
+val r : R.t = <abstr>
+# R.max_size r = max_int;;
+- : bool = true
+# R.set_max_size r 5;;
+- : unit = ()
+# R.line r;;
+Exception: Eio__Buf_read.Buffer_limit_exceeded.
+# R.take 5 r;;
+- : string = "hello"
+# R.set_max_size r 10;;
+- : unit = ()
+# R.char '\n' r; R.line r;;
+- : string = "world"
+```
