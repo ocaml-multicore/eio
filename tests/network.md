@@ -1212,6 +1212,38 @@ let _check_types ~(net:Eio_unix.Net.t) =
   ();;
 ```
 
+## Invalid Unix-domain socket paths
+
+A path that doesn't fit in a socket address, or that contains a NUL byte,
+is an error for the calling fiber only:
+
+```ocaml
+# run @@ fun ~net sw ->
+  let udp = Eio.Net.datagram_socket ~sw net `UdpV4 in
+  let test name path =
+    let check op fn =
+      match fn () with
+      | () -> traceln "%s: %s succeeded!" name op
+      | exception Eio.Io _ -> traceln "%s: %s failed (good)" name op
+    in
+    check "connect" (fun () -> ignore (Eio.Net.connect ~sw net (`Unix path)));
+    check "listen" (fun () -> ignore (Eio.Net.listen ~sw ~backlog:1 net (`Unix path)));
+    check "datagram_socket" (fun () -> ignore (Eio.Net.datagram_socket ~sw net (`Unix path)));
+    check "send" (fun () -> Eio.Net.send udp ~dst:(`Unix path) [Cstruct.of_string "hi"])
+  in
+  test "long" (String.make 200 'x');
+  test "NUL" "a\000b";;
++long: connect failed (good)
++long: listen failed (good)
++long: datagram_socket failed (good)
++long: send failed (good)
++NUL: connect failed (good)
++NUL: listen failed (good)
++NUL: datagram_socket failed (good)
++NUL: send failed (good)
+- : unit = ()
+```
+
 ## Cleaning up Unix-domain sockets
 
 Streams:
