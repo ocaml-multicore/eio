@@ -347,9 +347,12 @@ let run ~extra_effects st main arg =
               match Fiber_context.get_error fiber with
               | Some e -> discontinue k e
               | None ->
-                let k = { Suspended.k; fiber } in
-                fn st k;
-                schedule st
+                match fn st { Suspended.k; fiber } with
+                | () -> schedule st
+                | exception ex ->
+                  let bt = Printexc.get_raw_backtrace () in
+                  Fiber_context.clear_cancel_fn fiber;
+                  discontinue_with_backtrace k ex bt
             )
           | Cancel job -> Some (fun k ->
               enqueue_cancel job st;
