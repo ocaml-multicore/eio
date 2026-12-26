@@ -51,41 +51,48 @@ let mock_flow =
   fun chunks -> Eio.Resource.T (ref chunks, ops)
 
 module Model = struct
-  type t = string ref
+  type t = {
+    mutable data : string;
+    mutable max_size : int;
+  }
 
-  let of_chunks chunks = ref (String.concat "" chunks)
+  let of_chunks chunks = { data = String.concat "" chunks; max_size }
+
+  let set_max_size n t =
+    if n <= 0 then invalid_arg "max_size";
+    t.max_size <- n
 
   let take_all t =
-    let old = !t in
-    if String.length old >= max_size then raise Buffer_limit_exceeded;
-    t := "";
+    let old = t.data in
+    if String.length old >= t.max_size then raise Buffer_limit_exceeded;
+    t.data <- "";
     old
 
   let line t =
-    match String.cut ~sep:'\n' !t with
+    match String.cut ~sep:'\n' t.data with
     | Some (line, rest) ->
-      if String.length line >= max_size then raise Buffer_limit_exceeded;
-      t := rest;
+      if String.length line >= t.max_size then raise Buffer_limit_exceeded;
+      t.data <- rest;
       if String.ends_with ~suffix:"\r" line then String.sub line 0 (String.length line - 1)
       else line
-    | None when !t = "" -> raise End_of_file
-    | None when String.length !t >= max_size -> raise Buffer_limit_exceeded
+    | None when t.data = "" -> raise End_of_file
+    | None when String.length t.data >= t.max_size -> raise Buffer_limit_exceeded
     | None -> take_all t
 
   let any_char t =
-    match !t with
+    match t.data with
     | "" -> raise End_of_file
     | s ->
-      t := String.drop s 1;
+      t.data <- String.drop s 1;
       s.[0]
 
   let peek_char t =
-    match !t with
+    match t.data with
     | "" -> None
     | s -> Some (s.[0])
 
   let consume t n =
-    t := String.drop !t n
+    t.data <- String.drop t.data n
 
   let char c t =
     match peek_char t with
@@ -95,46 +102,47 @@ module Model = struct
 
   let string s t =
     if debug then Fmt.pr "string %S@." s;
-    let len_t = String.length !t in
-    let prefix = String.sub s 0 (min len_t (String.length s)) in
-    if not (String.starts_with ~prefix !t) then failwith "string";
-    if String.length s > max_size then raise Buffer_limit_exceeded;
-    if String.starts_with ~prefix:s !t then consume t (String.length s)
+    let len_t = String.length t.data in
+    let check_len = min len_t (min (String.length s) t.max_size) in
+    let prefix = String.sub s 0 check_len in
+    if not (String.starts_with ~prefix t.data) then failwith "string";
+    if String.length s <= check_len then consume t (String.length s)
+    else if check_len = t.max_size then raise Buffer_limit_exceeded
     else raise End_of_file
 
   let take n t =
     if n < 0 then invalid_arg "neg";
-    if n > max_size then raise Buffer_limit_exceeded
-    else if String.length !t >= n then (
-      let data = String.sub !t 0 n in
-      t := String.drop !t n;
+    if n > t.max_size then raise Buffer_limit_exceeded
+    else if String.length t.data >= n then (
+      let data = String.sub t.data 0 n in
+      t.data <- String.drop t.data n;
       data
     ) else raise End_of_file
 
   let take_while p t =
-    match String.find (Fun.negate p) !t with
-    | Some i when i >= max_size -> raise Buffer_limit_exceeded
+    match String.find (Fun.negate p) t.data with
+    | Some i when i >= t.max_size -> raise Buffer_limit_exceeded
     | Some i ->
-      let data = String.sub !t 0 i in
+      let data = String.sub t.data 0 i in
       consume t i;
       data
     | None -> take_all t
 
   let skip_while p t =
-    match String.find (Fun.negate p) !t with
+    match String.find (Fun.negate p) t.data with
     | Some i -> consume t i
-    | None -> t := ""
+    | None -> t.data <- ""
 
   let skip n t =
     if n < 0 then invalid_arg "skip";
-    if n > String.length !t then (
-      t := "";
+    if n > String.length t.data then (
+      t.data <- "";
       raise End_of_file;
     );
     consume t n
 
   let end_of_input t =
-    if !t <> "" then failwith "not eof"
+    if t.data <> "" then failwith "not eof"
 
   let rec lines t =
     match line t with
@@ -222,6 +230,9 @@ let op =
     "take_while digit", Crowbar.const @@ Op (Fmt.Dump.string, Buf_read.take_while digit, Model.take_while digit);
     "skip_while digit", Crowbar.const @@ Op (unit, Buf_read.skip_while digit, Model.skip_while digit);
     "skip", Crowbar.(map [int]) (fun n -> Op (unit, Buf_read.skip n, Model.skip n));
+    "set_max_size", Crowbar.(map [range 202]) (fun n ->
+        let n = n - 1 in
+        Op (unit, (fun r -> Buf_read.set_max_size r n), Model.set_max_size n));
     "end_of_input", Crowbar.const @@ Op (unit, Buf_read.end_of_input, Model.end_of_input);
     "lines", Crowbar.const @@ Op (Fmt.Dump.(list string), (Buf_read.(map List.of_seq lines)), Model.lines);
     "be_uint16", Crowbar.const @@ Op (Fmt.int, (Buf_read.BE.uint16), Model.BE.uint16);
@@ -248,21 +259,22 @@ let catch f x =
 
 let random chunks ops =
   let model = Model.of_chunks chunks in
-  let chunks_len = String.length !model in
+  let chunks_len = String.length model.data in
   let r = Buf_read.of_flow (mock_flow chunks) ~initial_size ~max_size in
   if debug then print_endline "*** start ***";
   let check_eq (Op (pp, a, b)) =
     if debug then (
       Fmt.pr "---@.";
-      Fmt.pr "real :%S@." (Cstruct.to_string (Buf_read.peek r));
-      Fmt.pr "model:%S@." !model;
+      Fmt.pr "real :%S (max=%d)@." (Cstruct.to_string (Buf_read.peek r)) (Buf_read.max_size r);
+      Fmt.pr "model:%S (max=%d)@." model.data model.max_size;
     );
     let x = catch a r in
     let y = catch b model in
-    Crowbar.check_eq ~pp:Fmt.(result ~ok:pp ~error:string) x y
+    Crowbar.check_eq ~pp:Fmt.(result ~ok:pp ~error:string) x y;
+    Crowbar.check_eq ~pp:Fmt.int (Buf_read.max_size r) model.max_size
   in
   List.iter check_eq ops;
-  Crowbar.check_eq ~pp:Fmt.int (Buf_read.consumed_bytes r) (chunks_len - String.length !model)
+  Crowbar.check_eq ~pp:Fmt.int (Buf_read.consumed_bytes r) (chunks_len - String.length model.data)
 
 let () =
   Crowbar.(add_test ~name:"random ops" [list bytes; list op] random)

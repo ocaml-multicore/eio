@@ -52,14 +52,14 @@ val of_flow : ?initial_size:int -> max_size:int -> _ Flow.source -> t
 (** [of_flow ~max_size flow] is a buffered reader backed by [flow].
 
     @param initial_size The initial amount of memory to allocate for the buffer.
-    @param max_size The maximum size to which the buffer may grow.
+    @param max_size The initial maximum size to which the buffer may grow.
                     This must be large enough to hold the largest single item
                     you want to parse (e.g. the longest line, if using
                     {!line}), plus any terminator needed to know the value is
                     complete (e.g. the newline character(s)). This is just to
                     prevent a run-away input from consuming all memory, and
                     you can usually just set it much larger than you expect
-                    to need. *)
+                    to need. It can later be changed with {!set_max_size}. *)
 
 val of_buffer : Cstruct.buffer -> t
 (** [of_buffer buf] is a reader that reads from [buf].
@@ -315,6 +315,21 @@ val consumed_bytes : t -> int
 (** [consumed_bytes t] is the total number of bytes consumed.
 
     i.e. it is the offset into the stream of the next byte to be parsed. *)
+
+val max_size : t -> int
+(** [max_size t] is the current maximum size to which [t]'s buffer may grow. *)
+
+val set_max_size : t -> int -> unit
+(** [set_max_size t n] sets the maximum size limit of [t] to [n].
+
+    This can be used, for example, to enforce a small limit while parsing
+    untrusted headers and then raise it for the body.
+
+    Lowering the limit does not discard already-buffered data or shrink an
+    already-allocated buffer, but subsequent operations will enforce the new
+    limit [n] and will not read beyond it.
+
+    @raise Invalid_argument if [n <= 0]. *)
 
 val eof_seen : t -> bool
 (** [eof_seen t] indicates whether we've received [End_of_file] from the underlying flow.
