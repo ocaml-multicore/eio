@@ -2048,3 +2048,38 @@ Can't check that fsync actually worked, but at least make sure it doesn't crash:
 +sync_dir <dir1> -> ok
 - : unit = ()
 ```
+
+# Paths containing NUL
+
+No file has such a name. In particular, it doesn't refer to the part before the NUL:
+
+```ocaml
+# run ~clear:["a"; "d"] @@ fun env ->
+  Path.save ~create:(`Exclusive 0o600) (env#cwd / "a") "a";
+  Path.mkdir ~perm:0o700 (env#cwd / "d");
+  let test path =
+    let not_found op fn =
+      match fn path with
+      | _ -> traceln "%s %a succeeded!" op Path.pp path
+      | exception Eio.Io (Eio.Fs.E (Not_found _), _) -> ()
+    in
+    not_found "load" Path.load;
+    not_found "save" (fun p -> Path.save ~create:(`Or_truncate 0o600) p "x");
+    not_found "stat" (Path.stat ~follow:true);
+    not_found "lstat" (Path.stat ~follow:false);
+    not_found "read_dir" Path.read_dir;
+    not_found "mkdir" (Path.mkdir ~perm:0o700);
+    not_found "unlink" Path.unlink;
+    not_found "rmdir" Path.rmdir
+  in
+  let check dir =
+    test (dir / "a\000b");
+    test (dir / "d\000b");
+    test (dir / "d\000b/c")
+  in
+  check env#cwd;
+  check (env#fs / Sys.getcwd ());
+  assert (Path.is_file (env#cwd / "a"));
+  assert (Path.is_directory (env#cwd / "d"));;
+- : unit = ()
+```

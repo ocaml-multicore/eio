@@ -299,7 +299,7 @@ let splice src ~dst ~len =
 
 let connect fd addr =
   Fd.use_exn "connect" fd @@ fun fd ->
-  let res = Sched.enter "connect" (enqueue_connect fd addr) in
+  let res = Err.run (Sched.enter "connect") (enqueue_connect fd addr) in
   match Res.unit_result res with
   | Ok () -> ()
   | Error e -> raise (Err.v e "connect" "")
@@ -307,7 +307,7 @@ let connect fd addr =
 let send_msg fd ?(fds=[]) ?dst buf =
   Fd.use_exn "send_msg" fd @@ fun fd ->
   Fd.use_exn_list "send_msg" fds @@ fun fds ->
-  let res = Sched.enter "send_msg" (enqueue_send_msg fd ~fds ~dst buf) in
+  let res = Err.run (Sched.enter "send_msg") (enqueue_send_msg fd ~fds ~dst buf) in
   match Uring.Res.int_result res with
   | Ok x -> x
   | Error e -> raise @@ Err.v e "send_msg" ""
@@ -338,7 +338,7 @@ let recv_msg_with_fds ~sw ~max_fds fd buf =
 
 let rec openat2 ~sw ?seekable ~access ~flags ~perm ~resolve ?dir path =
   let use dir_opt =
-    let res = Sched.enter "openat2" (enqueue_openat2 (access, flags, perm, resolve, dir_opt, path)) in
+    let res = Err.run (Sched.enter "openat2") (enqueue_openat2 (access, flags, perm, resolve, dir_opt, path)) in
     match Uring.Res.fd_result res with
     | Ok fd -> Fd.of_unix ~sw ?seekable ~close_unix:true fd
     | Error e ->
@@ -531,10 +531,10 @@ let with_parent_dir op dir path fn =
 let statx_raw ?fd ~mask path buf flags =
   let res =
     match fd with
-    | None -> Sched.enter "statx" (enqueue_statx (None, path, buf, flags, mask))
+    | None -> Err.run (Sched.enter "statx") (enqueue_statx (None, path, buf, flags, mask))
     | Some fd ->
       Fd.use_exn "statx" fd @@ fun fd ->
-      Sched.enter "statx" (enqueue_statx (Some fd, path, buf, flags, mask))
+      Err.run (Sched.enter "statx") (enqueue_statx (Some fd, path, buf, flags, mask))
   in
   match Res.unit_result res with
   | Error e -> raise @@ Err.v e "statx" path
@@ -573,7 +573,7 @@ let mkdir ~perm dir path =
 let unlink ~rmdir dir path =
   (* [unlink] is really an operation on [path]'s parent. Get a reference to that first: *)
   with_parent_dir "unlink" dir path @@ fun parent leaf ->
-  let res = Sched.enter "unlink" (enqueue_unlink (rmdir, parent, leaf)) in
+  let res = Err.run (Sched.enter "unlink") (enqueue_unlink (rmdir, parent, leaf)) in
   match Res.unit_result res with
   | Error e -> raise @@ Err.v e "unlinkat" leaf
   | Ok () -> ()
@@ -644,7 +644,7 @@ let rec enqueue_bind fd addr st action =
 let bind fd addr =
   Fd.use_exn "bind" fd @@ fun fd ->
   if Sched.op_supported Uring.Op.bind then (
-    let res = Sched.enter "bind" (enqueue_bind fd addr) in
+    let res = Err.run (Sched.enter "bind") (enqueue_bind fd addr) in
     match Res.unit_result res with
     | Ok () -> ()
     | Error e -> raise @@ Err.v e "bind" ""
