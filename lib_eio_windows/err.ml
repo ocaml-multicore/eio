@@ -5,6 +5,19 @@ type Eio.Exn.Backend.t +=
   | Absolute_path
   | Invalid_leaf of string
 
+let outside_sandbox ~root path =
+  raise (Eio.Fs.err (Permission_denied (Outside_sandbox (path, root))))
+
+let check_relative ~root path =
+  match Eio_utils.Nt_path.relative path with
+  | `Relative p -> p
+  | `Not_relative -> raise (Eio.Fs.err (Permission_denied Absolute_path))
+  | `Outside_sandbox -> outside_sandbox ~root path
+
+let check_link ~root path = function
+  | Some p -> p
+  | None -> outside_sandbox ~root path
+
 let unclassified_error e = Eio.Exn.create (Eio.Exn.X e)
 
 let () =

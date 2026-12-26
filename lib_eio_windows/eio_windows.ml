@@ -16,6 +16,10 @@
 
 module Low_level = Low_level
 
+type Eio.Exn.Backend.t +=
+  | Outside_sandbox = Err.Outside_sandbox
+  | Absolute_path = Err.Absolute_path
+
 type stdenv = Eio_unix.Stdenv.base
 
 let run main =

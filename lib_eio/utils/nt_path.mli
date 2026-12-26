@@ -80,10 +80,11 @@ val to_nt : cwd:string -> string -> string
 val to_win32 : string -> string
 (** [to_win32 p] is the verbatim path [p] without its prefix. *)
 
-val relative : string -> string option
-(** Normalise a handle-relative path, preserving literal names (including dots
-    and spaces). Resolve [.] and [..], but reject absolute paths and any [..]
-    that would leave the starting directory, even temporarily. *)
+val relative : string -> [ `Relative of string | `Not_relative | `Outside_sandbox ]
+(** [relative path] returns [`Not_relative] if [path] is not relative.
+    Otherwise it resolves [.] and [..], preserving literal names including
+    dots and spaces. It returns [`Outside_sandbox] if a step would leave the
+    starting directory or the result is no longer relative. *)
 
 type link_target = Relative of string | Absolute of string
 (** A raw reparse target, distinguished by its relative flag, not its spelling. *)

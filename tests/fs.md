@@ -800,24 +800,13 @@ other names are literal, including those returned by directory enumeration.
 A path may not leave the starting directory, even to come back:
 
 ```ocaml
-# let relative = Eio_utils.Nt_path.relative;;
-val relative : string -> string option = <fun>
-# relative "a\\b";;
-- : string option = Some "a\\b"
-# relative "a/./b.\\..\\c. ";;
-- : string option = Some "a\\c. "
-# relative "";;
-- : string option = Some ""
-# relative "...";;
-- : string option = Some "..."
-# relative "a\\..\\..\\sb\\c";;
-- : string option = None
-# relative "..";;
-- : string option = None
-# relative "a\\..\\C:";;
-- : string option = None
-# relative "C:\\sb\\x";;
-- : string option = None
+# List.map Eio_utils.Nt_path.relative [
+    "a\\b"; "a/./b.\\..\\c. "; ""; "...";
+    "a\\..\\..\\sb\\c"; ".."; "a\\..\\C:"; "C:\\sb\\x";
+  ];;
+- : [ `Not_relative | `Outside_sandbox | `Relative of string ] list =
+[`Relative "a\\b"; `Relative "a\\c. "; `Relative ""; `Relative "...";
+ `Outside_sandbox; `Outside_sandbox; `Outside_sandbox; `Not_relative]
 ```
 
 `beneath` compares absolute NT paths, without normalising them. Dot navigation
